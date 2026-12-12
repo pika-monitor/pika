@@ -10,20 +10,18 @@ import (
 
 type ApiKeyRepo struct {
 	orz.Repository[models.ApiKey, string]
-	db *gorm.DB
 }
 
 func NewApiKeyRepo(db *gorm.DB) *ApiKeyRepo {
 	return &ApiKeyRepo{
 		Repository: orz.NewRepository[models.ApiKey, string](db),
-		db:         db,
 	}
 }
 
 // FindByKey 根据密钥查找
 func (r *ApiKeyRepo) FindByKey(ctx context.Context, key string) (*models.ApiKey, error) {
 	var apiKey models.ApiKey
-	err := r.db.WithContext(ctx).
+	err := r.GetDB(ctx).WithContext(ctx).
 		Where("key = ?", key).
 		First(&apiKey).Error
 	if err != nil {
@@ -35,7 +33,7 @@ func (r *ApiKeyRepo) FindByKey(ctx context.Context, key string) (*models.ApiKey,
 // FindEnabledByKey 根据密钥查找启用的密钥
 func (r *ApiKeyRepo) FindEnabledByKey(ctx context.Context, key string) (*models.ApiKey, error) {
 	var apiKey models.ApiKey
-	err := r.db.WithContext(ctx).
+	err := r.GetDB(ctx).WithContext(ctx).
 		Where("key = ? AND enabled = ?", key, true).
 		First(&apiKey).Error
 	if err != nil {
@@ -51,7 +49,7 @@ func (r *ApiKeyRepo) ListByUser(ctx context.Context, userID string, page, pageSi
 
 	offset := (page - 1) * pageSize
 
-	err := r.db.WithContext(ctx).
+	err := r.GetDB(ctx).WithContext(ctx).
 		Model(&models.ApiKey{}).
 		Where("created_by = ?", userID).
 		Count(&total).Error
@@ -59,7 +57,7 @@ func (r *ApiKeyRepo) ListByUser(ctx context.Context, userID string, page, pageSi
 		return nil, 0, err
 	}
 
-	err = r.db.WithContext(ctx).
+	err = r.GetDB(ctx).WithContext(ctx).
 		Where("created_by = ?", userID).
 		Order("created_at DESC").
 		Limit(pageSize).
@@ -76,14 +74,14 @@ func (r *ApiKeyRepo) ListAll(ctx context.Context, page, pageSize int) ([]models.
 
 	offset := (page - 1) * pageSize
 
-	err := r.db.WithContext(ctx).
+	err := r.GetDB(ctx).WithContext(ctx).
 		Model(&models.ApiKey{}).
 		Count(&total).Error
 	if err != nil {
 		return nil, 0, err
 	}
 
-	err = r.db.WithContext(ctx).
+	err = r.GetDB(ctx).WithContext(ctx).
 		Order("created_at DESC").
 		Limit(pageSize).
 		Offset(offset).
@@ -94,7 +92,7 @@ func (r *ApiKeyRepo) ListAll(ctx context.Context, page, pageSize int) ([]models.
 
 // UpdateName 更新密钥名称
 func (r *ApiKeyRepo) UpdateName(ctx context.Context, id, name string) error {
-	return r.db.WithContext(ctx).
+	return r.GetDB(ctx).WithContext(ctx).
 		Model(&models.ApiKey{}).
 		Where("id = ?", id).
 		Update("name", name).Error
@@ -102,7 +100,7 @@ func (r *ApiKeyRepo) UpdateName(ctx context.Context, id, name string) error {
 
 // UpdateEnabled 更新密钥启用状态
 func (r *ApiKeyRepo) UpdateEnabled(ctx context.Context, id string, enabled bool) error {
-	return r.db.WithContext(ctx).
+	return r.GetDB(ctx).WithContext(ctx).
 		Model(&models.ApiKey{}).
 		Where("id = ?", id).
 		Update("enabled", enabled).Error
@@ -110,7 +108,7 @@ func (r *ApiKeyRepo) UpdateEnabled(ctx context.Context, id string, enabled bool)
 
 // FillEmptyType 回填旧版本密钥类型
 func (r *ApiKeyRepo) FillEmptyType(ctx context.Context, keyType string) error {
-	return r.db.WithContext(ctx).
+	return r.GetDB(ctx).WithContext(ctx).
 		Model(&models.ApiKey{}).
 		Where("type = '' OR type IS NULL").
 		Update("type", keyType).Error
