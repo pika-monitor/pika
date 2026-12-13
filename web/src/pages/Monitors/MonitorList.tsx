@@ -1,7 +1,8 @@
-import {useEffect, useState} from 'react';
-import {useSearchParams} from 'react-router-dom';
-import {App, Button, Divider, Input, Space, Tag} from 'antd';
-import type {ColumnsType, TablePaginationConfig} from 'antd/es/table';
+import {useState} from 'react';
+import {useListParams} from '@/lib/useListParams';
+import {EnabledStatus, ListSearch, ListTools} from '@/components/ListTools';
+import {App, Button, Space, Tag} from 'antd';
+import type {ColumnsType} from 'antd/es/table';
 import {Edit, Plus, RefreshCw, Trash2} from 'lucide-react';
 import dayjs from 'dayjs';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
@@ -18,16 +19,11 @@ const MonitorList = () => {
 
     const [modalVisible, setModalVisible] = useState(false);
     const [editingMonitorId, setEditingMonitorId] = useState<string>(undefined);
-    const [searchParams, setSearchParams] = useSearchParams();
-    const [searchValue, setSearchValue] = useState('');
-
-    const pageIndex = Number(searchParams.get('pageIndex')) || 1;
-    const pageSize = Number(searchParams.get('pageSize')) || 10;
-    const keyword = searchParams.get('keyword') ?? '';
+    const {pageIndex, pageSize, filter: keyword, setFilter, handleTableChange} = useListParams('keyword');
 
     const {
         data: monitorPaging,
-        isLoading,
+        isError,
         isFetching,
         refetch,
     } = useQuery({
@@ -52,10 +48,6 @@ const MonitorList = () => {
             message.error(getErrorMessage(error, '删除失败'));
         },
     });
-
-    useEffect(() => {
-        setSearchValue(keyword);
-    }, [keyword]);
 
     const handleCreate = () => {
         setEditingMonitorId(undefined);
@@ -82,37 +74,16 @@ const MonitorList = () => {
         });
     };
 
-    const handleTableChange = (nextPagination: TablePaginationConfig) => {
-        const nextParams = new URLSearchParams(searchParams);
-        nextParams.set('pageIndex', String(nextPagination.current || 1));
-        nextParams.set('pageSize', String(nextPagination.pageSize || pageSize));
-        setSearchParams(nextParams);
-    };
-
-    const handleKeywordSearch = (value: string) => {
-        const trimmedValue = value.trim();
-        setSearchValue(trimmedValue);
-        const nextParams = new URLSearchParams(searchParams);
-        if (trimmedValue) {
-            nextParams.set('keyword', trimmedValue);
-        } else {
-            nextParams.delete('keyword');
-        }
-        nextParams.set('pageIndex', '1');
-        nextParams.set('pageSize', String(pageSize));
-        setSearchParams(nextParams);
-    };
-
     const columns: ColumnsType<MonitorTask> = [
         {
             title: '名称',
             dataIndex: 'name',
-            width: 220,
+            width: 172,
             render: (_, record) => (
                 <div className="flex flex-col">
-                    <span className="font-medium text-gray-900 dark:text-white">{record.name}</span>
+                    <span className="truncate font-semibold" title={record.name}>{record.name}</span>
                     {record.description ? (
-                        <span className="text-xs text-gray-500 dark:text-gray-400">{record.description}</span>
+                        <span className="truncate text-xs text-gray-500 dark:text-gray-400" title={record.description}>{record.description}</span>
                     ) : null}
                 </div>
             ),
@@ -127,7 +98,7 @@ const MonitorList = () => {
                 else if (type === 'icmp' || type === 'ping') color = 'purple';
 
                 return (
-                    <Tag color={color} className="uppercase">
+                    <Tag color={color} style={{textTransform: 'uppercase'}}>
                         {type === 'ping' ? 'icmp' : type}
                     </Tag>
                 );
@@ -136,39 +107,20 @@ const MonitorList = () => {
         {
             title: '目标',
             dataIndex: 'target',
-            width: 320,
+            width: 216,
             ellipsis: true,
         },
         {
             title: '探针范围',
             dataIndex: 'agentIds',
-            width: 260,
+            width: 174,
             render: (_, record) => {
-                const hasAgents = record.agentIds && record.agentIds.length > 0;
-                const hasTags = record.tags && record.tags.length > 0;
-
-                if (!hasAgents && !hasTags) {
-                    return <Tag color="purple">全部节点</Tag>;
-                }
-
+                const names = record.agentNames?.length ? record.agentNames : record.agentIds;
+                if (!names?.length && !record.tags?.length) return '全部探针';
                 return (
-                    <div className="flex flex-col gap-2">
-                        {hasAgents && (
-                            <Space wrap size={4}>
-                                <span className="text-xs text-gray-500 dark:text-gray-400">探针:</span>
-                                {record.agentNames?.map((id) => (
-                                    <Tag key={id} color="blue">{id}</Tag>
-                                ))}
-                            </Space>
-                        )}
-                        {hasTags && (
-                            <Space wrap size={4}>
-                                <span className="text-xs text-gray-500 dark:text-gray-400">标签:</span>
-                                {record.tags?.map((tag) => (
-                                    <Tag key={tag} color="green">{tag}</Tag>
-                                ))}
-                            </Space>
-                        )}
+                    <div className="space-y-1">
+                        {!!names?.length && <div className="truncate" title={names.join('、')}>探针 · {names.join('、')}</div>}
+                        {!!record.tags?.length && <div className="truncate" title={record.tags.join('、')}>标签 · {record.tags.join('、')}</div>}
                     </div>
                 );
             },
@@ -176,51 +128,31 @@ const MonitorList = () => {
         {
             title: '状态',
             dataIndex: 'enabled',
-            width: 80,
-            render: (enabled: boolean) => (
-                <Tag color={enabled ? 'green' : 'red'}>{enabled ? '启用' : '禁用'}</Tag>
-            ),
+            width: 100,
+            render: enabled => <EnabledStatus enabled={enabled}/>,
         },
         {
             title: '可见性',
             dataIndex: 'visibility',
             width: 100,
-            render: (visibility: string) => (
-                <Tag color={visibility === 'public' ? 'green' : 'orange'}>
-                    {visibility === 'public' ? '匿名可见' : '登录可见'}
-                </Tag>
-            ),
+            render: visibility => visibility === 'public' ? '匿名可见' : '登录可见',
         },
         {
             title: '更新时间',
             dataIndex: 'updatedAt',
-            width: 180,
+            width: 162,
             render: (value: number) => dayjs(value).format('YYYY-MM-DD HH:mm'),
         },
         {
             title: '操作',
-            width: 180,
+            width: 96,
+            fixed: 'end',
             render: (_, record) => (
-                <Space>
-                    <Button
-                        type="link"
-                        size="small"
-                        icon={<Edit size={14}/>}
-                        onClick={() => handleEdit(record)}
-                        style={{padding: 0, margin: 0}}
-                    >
-                        编辑
-                    </Button>
-                    <Button
-                        type="link"
-                        size="small"
-                        icon={<Trash2 size={14}/>}
-                        danger
-                        onClick={() => handleDelete(record)}
-                        style={{padding: 0, margin: 0}}
-                    >
-                        删除
-                    </Button>
+                <Space size={4}>
+                    <Button type="text" size="small" title="编辑" aria-label="编辑监控" icon={<Edit size={15}/>}
+                            onClick={() => handleEdit(record)}/>
+                    <Button type="text" size="small" danger title="删除" aria-label="删除监控" icon={<Trash2 size={15}/>}
+                            onClick={() => handleDelete(record)}/>
                 </Space>
             ),
         },
@@ -233,20 +165,6 @@ const MonitorList = () => {
         <div className="space-y-4">
             <PageHeader
                 title="服务监控"
-                extra={(
-                    <Input.Search
-                        placeholder="按名称或目标搜索"
-                        allowClear
-                        value={searchValue}
-                        onChange={(event) => {
-                            const nextValue = event.target.value;
-                            setSearchValue(nextValue);
-                            if (!nextValue) handleKeywordSearch('');
-                        }}
-                        onSearch={(value) => handleKeywordSearch(value)}
-                        style={{width: 260}}
-                    />
-                )}
                 actions={[
                     {
                         key: 'create',
@@ -258,27 +176,31 @@ const MonitorList = () => {
                     {
                         key: 'refresh',
                         label: '刷新',
+                        loading: isFetching,
                         icon: <RefreshCw size={16}/>,
                         onClick: () => refetch(),
                     },
                 ]}
             />
 
+            <ListTools total={monitorPaging?.total} error={isError}>
+                <ListSearch value={keyword} placeholder="按名称或目标搜索" onSearch={setFilter}/>
+            </ListTools>
             <AdminDataTable<MonitorTask>
-                    columns={columns}
-                    dataSource={dataSource}
-                    loading={isLoading || isFetching}
-                    rowKey="id"
-                    scroll={{x: 1200}}
-                    tableLayout="fixed"
-                    pagination={{
-                        current: pageIndex,
-                        pageSize,
-                        total,
-                        showSizeChanger: true,
-                        showTotal: (count) => `共 ${count} 条`,
-                    }}
-                    onChange={handleTableChange}
+                locale={{emptyText: isError ? '无法加载数据' : keyword ? '没有匹配的配置' : '暂无配置'}}
+                columns={columns}
+                dataSource={dataSource}
+                loading={isFetching}
+                rowKey="id"
+                scroll={{x: 1100}}
+                tableLayout="fixed"
+                pagination={{
+                    current: pageIndex,
+                    pageSize,
+                    total,
+                    showSizeChanger: true,
+                }}
+                onChange={handleTableChange}
             />
 
             <MonitorModal

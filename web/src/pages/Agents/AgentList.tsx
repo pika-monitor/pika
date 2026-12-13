@@ -2,9 +2,9 @@ import {createContext, useContext, useMemo, useState} from 'react';
 import type {CSSProperties, HTMLAttributes} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
 import type {MenuProps} from 'antd';
-import {App, Button, Dropdown, Form, Input, Select, Space, Tag} from 'antd';
+import {Alert, App, Button, Dropdown, Grid, Input, Segmented, Select, Space, Tag, Tooltip} from 'antd';
 import type {ColumnsType} from 'antd/es/table';
-import {Activity, Edit, Eye, EyeOff, FileWarning, GripVertical, Lock, MoreVertical, Play, Plus, PowerOff, RefreshCw, Shield, Tags, Trash2} from 'lucide-react';
+import {Activity, ChevronDown, Search, Edit, Eye, EyeOff, FileWarning, GripVertical, Lock, MoreVertical, Play, Plus, PowerOff, RefreshCw, Shield, Tags, Trash2} from 'lucide-react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import type {DragEndEvent} from '@dnd-kit/core';
 import {DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors} from '@dnd-kit/core';
@@ -21,6 +21,7 @@ import dayjs from 'dayjs';
 import {deleteAgent, getTags, listAgentsByAdmin, updateAgentEnabled, updateAgentOrder} from '@/api/agent.ts';
 import type {Agent} from '@/types';
 import {getErrorMessage} from '@/lib/utils';
+import {agentStatus, filterAgents, type AgentStatus} from './agentListFilters';
 import {PageHeader} from '@/components/PageHeader';
 import {AdminDataTable} from '@/components/AdminDataTable';
 import AgentEditModal from './AgentEditModal';
@@ -92,24 +93,33 @@ const SortableRow = (props: SortableRowProps) => {
     );
 };
 
+const batchModals = {
+    tags: BatchTagsModal,
+    visibility: BatchVisibilityModal,
+    traffic: BatchTrafficStatsModal,
+    tamper: BatchTamperProtectionModal,
+    ssh: BatchSSHLoginConfigModal,
+};
+
+const statusLabels = {all: '全部', online: '在线', offline: '离线', disabled: '已禁用'};
+const statusColors = {online: 'bg-emerald-500', offline: 'bg-slate-400', disabled: 'bg-amber-500'};
+const commonColumns = new Set(['sort', 'name', 'status', 'ip', 'tags', 'expireTime', 'lastSeenAt', 'action']);
+
 const AgentList = () => {
     const navigate = useNavigate();
     const {message: messageApi, modal} = App.useApp();
     const queryClient = useQueryClient();
 
-    const [searchForm] = Form.useForm();
-    const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-    const [editModalVisible, setEditModalVisible] = useState(false);
-    const [batchTagModalVisible, setBatchTagModalVisible] = useState(false);
-    const [batchTamperModalVisible, setBatchTamperModalVisible] = useState(false);
-    const [batchSSHModalVisible, setBatchSSHModalVisible] = useState(false);
-    const [batchVisibilityModalVisible, setBatchVisibilityModalVisible] = useState(false);
-    const [batchTrafficModalVisible, setBatchTrafficModalVisible] = useState(false);
+    const {md} = Grid.useBreakpoint();
+    const [allColumns, setAllColumns] = useState(false);
+    const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
+    const [batch, setBatch] = useState<keyof typeof batchModals>();
+    const BatchModal = batch && batchModals[batch];
     const [editingAgentId, setEditingAgentId] = useState<string | undefined>(undefined);
 
     // 过滤条件
     const [keyword, setKeyword] = useState('');
-    const [status, setStatus] = useState<string | undefined>(undefined);
+    const [status, setStatus] = useState<AgentStatus>('all');
     const [selectedTags, setSelectedTags] = useState<string[]>([]);
     const sensors = useSensors(
         useSensor(PointerSensor, {activationConstraint: {distance: 4}}),
@@ -127,6 +137,7 @@ const AgentList = () => {
     const {
         data: agents = [],
         isLoading,
+        isError,
         isFetching,
         refetch,
     } = useQuery({
@@ -139,7 +150,8 @@ const AgentList = () => {
 
     const deleteMutation = useMutation({
         mutationFn: (agentId: string) => deleteAgent(agentId),
-        onSuccess: () => {
+        onSuccess: (_, id) => {
+            setSelectedRowKeys(keys => keys.filter(key => key !== id));
             messageApi.success('探针删除成功');
             queryClient.invalidateQueries({queryKey: ['admin', 'agents']});
         },
@@ -189,23 +201,13 @@ const AgentList = () => {
         },
     });
 
-    const handleSearch = () => {
-        const values = searchForm.getFieldsValue();
-        setKeyword(values.keyword?.trim() || '');
-        setStatus(values.status);
-    };
-
     const handleReset = () => {
-        searchForm.resetFields();
         setKeyword('');
-        setStatus(undefined);
+        setStatus('all');
         setSelectedTags([]);
     };
 
-    const handleEdit = (agent: Agent) => {
-        setEditingAgentId(agent.id);
-        setEditModalVisible(true);
-    };
+    const closeEdit = () => setEditingAgentId(undefined);
 
     const handleDelete = (agent: Agent) => {
         modal.confirm({
@@ -249,81 +251,13 @@ const AgentList = () => {
         });
     };
 
-    const handleBatchTags = () => {
-        if (selectedRowKeys.length === 0) {
-            messageApi.warning('请先选择要操作的探针');
-            return;
-        }
-        setBatchTagModalVisible(true);
-    };
-
-    const handleBatchTamperConfig = () => {
-        if (selectedRowKeys.length === 0) {
-            messageApi.warning('请先选择要操作的探针');
-            return;
-        }
-        setBatchTamperModalVisible(true);
-    };
-
-    const handleBatchSSHConfig = () => {
-        if (selectedRowKeys.length === 0) {
-            messageApi.warning('请先选择要操作的探针');
-            return;
-        }
-        setBatchSSHModalVisible(true);
-    };
-
-    const handleBatchVisibility = () => {
-        if (selectedRowKeys.length === 0) {
-            messageApi.warning('请先选择要操作的探针');
-            return;
-        }
-        setBatchVisibilityModalVisible(true);
-    };
-
-    const handleBatchTrafficConfig = () => {
-        if (selectedRowKeys.length === 0) {
-            messageApi.warning('请先选择要操作的探针');
-            return;
-        }
-        setBatchTrafficModalVisible(true);
-    };
-
-    // 前端过滤数据
-    const filteredAgents = useMemo(() => {
-        let result = agents || [];
-
-        // 关键字过滤
-        if (keyword) {
-            const lowerKeyword = keyword.toLowerCase();
-            result = result.filter((agent: Agent) => {
-                return (
-                    agent.name?.toLowerCase().includes(lowerKeyword) ||
-                    agent.hostname?.toLowerCase().includes(lowerKeyword) ||
-                    agent.ip?.toLowerCase().includes(lowerKeyword) ||
-                    agent.ipv4?.toLowerCase().includes(lowerKeyword) ||
-                    agent.ipv6?.toLowerCase().includes(lowerKeyword)
-                );
-            });
-        }
-
-        // 状态过滤
-        if (status === 'disabled') {
-            result = result.filter((agent: Agent) => !agent.enabled);
-        } else if (status) {
-            const statusValue = status === 'online' ? 1 : 0;
-            result = result.filter((agent: Agent) => agent.enabled && agent.status === statusValue);
-        }
-
-        // 标签过滤
-        if (selectedTags.length > 0) {
-            result = result.filter((agent: Agent) => {
-                return selectedTags.some(tag => agent.tags?.includes(tag));
-            });
-        }
-
-        return result;
-    }, [agents, keyword, status, selectedTags]);
+    const {rows: filteredAgents, counts} = useMemo(
+        () => filterAgents(agents, keyword, selectedTags, status),
+        [agents, keyword, selectedTags, status],
+    );
+    const visibleIds = useMemo(() => new Set(filteredAgents.map(agent => agent.id)), [filteredAgents]);
+    const hiddenCount = selectedRowKeys.filter(id => !visibleIds.has(id)).length;
+    const filtering = !!keyword || status !== 'all' || selectedTags.length > 0;
 
     const handleDragEnd = ({active, over}: DragEndEvent) => {
         if (!over || active.id === over.id || orderMutation.isPending) {
@@ -337,75 +271,71 @@ const AgentList = () => {
         }
 
         const reorderedVisibleAgents = arrayMove(filteredAgents, activeIndex, overIndex);
-        const visibleAgentIDs = new Set(filteredAgents.map(agent => agent.id));
-        let visibleIndex = 0;
-        const reorderedAgents = agents.map(agent => {
-            if (!visibleAgentIDs.has(agent.id)) {
-                return agent;
-            }
-            const reorderedAgent = reorderedVisibleAgents[visibleIndex];
-            visibleIndex += 1;
-            return reorderedAgent;
-        });
-        orderMutation.mutate(reorderedAgents.map(agent => agent.id));
+        let index = 0;
+        const ids = agents.map(agent => visibleIds.has(agent.id) ? reorderedVisibleAgents[index++].id : agent.id);
+        orderMutation.mutate(ids);
     };
 
     const columns: ColumnsType<Agent> = [
         {
-            title: '排序',
+            title: '',
             key: 'sort',
-            fixed: 'left',
+            fixed: md ? 'start' : false,
             align: 'center',
-            width: 56,
+            width: 48,
             render: () => <DragHandle/>,
         },
         {
-            title: '名称',
-            dataIndex: 'name',
+            title: '探针名称',
             key: 'name',
-            fixed: 'left',
-            width: 220,
-            render: (_, record) => (
+            fixed: md ? 'start' : false,
+            width: 184,
+            render: (_, agent) => (
                 <div className="space-y-1">
-                    <div className="font-medium">
-                        <Link to={`/admin/agents/${record.id}`}>
-                            {record.name || record.hostname}
-                        </Link>
+                    <Link to={`/admin/agents/${agent.id}`} title={agent.name || agent.hostname}>
+                        <span className="block truncate font-semibold text-[#18202c] hover:text-blue-600 dark:text-slate-100 dark:hover:text-blue-400">
+                            {agent.name || agent.hostname || agent.id}
+                        </span>
+                    </Link>
+                    <div className="truncate text-xs text-[#626c7b] dark:text-slate-400">
+                        {[agent.os, agent.arch].filter(Boolean).join(' · ') || '—'}
                     </div>
-                    <Tag color="geekblue" variant={'filled'}>{record.os} · {record.arch}</Tag>
-                </div>
-            ),
-        },
-        {
-            title: '标签',
-            dataIndex: 'tags',
-            key: 'tags',
-            width: 200,
-            render: (_, record) => (
-                <div className={'flex items-center gap-1'}>
-                    {record.tags?.map((tag, index) => (
-                        <Tag key={index} color="blue" variant={'filled'}>
-                            {tag}
-                        </Tag>
-                    ))}
                 </div>
             ),
         },
         {
             title: '状态',
-            dataIndex: 'status',
             key: 'status',
-            width: 80,
-            render: (_, record) => {
-                if (!record.enabled) {
-                    return <Tag color="warning">已禁用</Tag>;
-                }
+            width: 90,
+            render: (_, agent) => {
+                const state = agentStatus(agent);
                 return (
-                    <Tag color={record.status === 1 ? 'success' : 'default'}>
-                        {record.status === 1 ? '在线' : '离线'}
-                    </Tag>
+                    <span className="flex items-center gap-2 whitespace-nowrap">
+                        <span className={`size-2 rounded-full ${statusColors[state]}`}/>
+                        {statusLabels[state]}
+                    </span>
                 );
             },
+        },
+        {
+            title: '通信地址',
+            dataIndex: 'ip',
+            key: 'ip',
+            width: 158,
+            render: value => <div className="truncate font-mono text-xs" title={value}>{value || '—'}</div>,
+        },
+        {
+            title: '标签',
+            key: 'tags',
+            width: 148,
+            render: (_, {tags}) => tags?.length ? (
+                <Tooltip title={tags.join('、')}>
+                    <div className="flex min-w-0 items-center gap-1">
+                        <span className="truncate rounded bg-[#f1f4f8] px-2 py-0.5 text-xs dark:bg-slate-800">{tags[0]}</span>
+                        {tags.length > 1 && <span className="shrink-0 text-xs text-slate-500">+{tags.length - 1}</span>}
+                    </div>
+                </Tooltip>
+            ) : '—',
         },
         {
             title: '可见性',
@@ -424,16 +354,6 @@ const AgentList = () => {
             key: 'hostname',
             ellipsis: true,
             width: 150,
-        },
-        {
-            title: '通信地址',
-            dataIndex: 'ip',
-            key: 'ip',
-            ellipsis: true,
-            width: 160,
-            render: (value) => (
-                <span className="font-mono text-xs">{value || '-'}</span>
-            ),
         },
         {
             title: 'IPv4',
@@ -468,7 +388,7 @@ const AgentList = () => {
             title: '到期时间',
             dataIndex: 'expireTime',
             key: 'expireTime',
-            width: 100,
+            width: 120,
             render: (val) => {
                 if (!val) return '-';
                 const expireDate = new Date(val as number);
@@ -531,7 +451,7 @@ const AgentList = () => {
             },
         },
         {
-            title: 'SSH登录监控',
+            title: 'SSH 登录监控',
             key: 'sshLogin',
             width: 120,
             render: (_, record) => {
@@ -549,21 +469,21 @@ const AgentList = () => {
             width: 200,
             ellipsis: true,
             render: (value) => (
-                <span className="text-gray-700">{value || '-'}</span>
+                <span className="text-gray-700 dark:text-slate-300">{value || '-'}</span>
             ),
         },
         {
-            title: '最后活跃时间',
+            title: '最后活跃',
             dataIndex: 'lastSeenAt',
             key: 'lastSeenAt',
-            width: 180,
+            width: 160,
             render: (value) => (value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '-'),
         },
         {
             title: '操作',
             key: 'action',
-            width: 150,
-            fixed: 'right',
+            width: 96,
+            fixed: 'end',
             render: (_, record) => {
                 const menuItems: MenuProps['items'] = [
                     {
@@ -594,7 +514,7 @@ const AgentList = () => {
                         key: 'edit',
                         label: '编辑信息',
                         icon: <Edit size={14}/>,
-                        onClick: () => handleEdit(record),
+                        onClick: () => setEditingAgentId(record.id),
                     },
                     {
                         type: 'divider',
@@ -620,21 +540,11 @@ const AgentList = () => {
                 ];
 
                 return (
-                    <Space size="small">
-                        <Button
-                            type="link"
-                            icon={<Eye size={14}/>}
-                            onClick={() => navigate(`/admin/agents/${record.id}`)}
-                            style={{padding: 0}}
-                        >
-                            详情
-                        </Button>
+                    <Space size={2}>
+                        <Button type="text" size="small" aria-label="编辑探针" title="编辑探针"
+                                icon={<Edit size={15}/>} onClick={() => setEditingAgentId(record.id)}/>
                         <Dropdown menu={{items: menuItems}} trigger={['click']} placement="bottomRight">
-                            <Button
-                                type="link"
-                                icon={<MoreVertical size={14}/>}
-                                style={{padding: 0}}
-                            />
+                            <Button type="text" size="small" aria-label="更多操作" icon={<MoreVertical size={16}/>}/>
                         </Dropdown>
                     </Space>
                 );
@@ -642,60 +552,24 @@ const AgentList = () => {
         },
     ];
 
+    const displayedColumns = allColumns ? columns : columns.filter(column => commonColumns.has(String(column.key)));
+    const selectionWidth = 40;
+    const tableWidth = displayedColumns.reduce((width, column) => width + Number(column.width), selectionWidth);
+
     const batchMenuItems: MenuProps['items'] = [
-        {key: 'tags', icon: <Tags size={15}/>, label: '修改标签', onClick: handleBatchTags},
-        {key: 'visibility', icon: <EyeOff size={15}/>, label: '修改可见性', onClick: handleBatchVisibility},
-        {key: 'traffic', icon: <Activity size={15}/>, label: '配置流量统计', onClick: handleBatchTrafficConfig},
-        {key: 'tamper', icon: <FileWarning size={15}/>, label: '配置防篡改保护', onClick: handleBatchTamperConfig},
-        {key: 'ssh', icon: <Lock size={15}/>, label: '配置 SSH 登录监控', onClick: handleBatchSSHConfig},
+        {key: 'tags', icon: <Tags size={15}/>, label: '修改标签', onClick: () => setBatch('tags')},
+        {key: 'visibility', icon: <EyeOff size={15}/>, label: '修改可见性', onClick: () => setBatch('visibility')},
+        {key: 'traffic', icon: <Activity size={15}/>, label: '配置流量统计', onClick: () => setBatch('traffic')},
+        {key: 'tamper', icon: <FileWarning size={15}/>, label: '配置防篡改保护', onClick: () => setBatch('tamper')},
+        {key: 'ssh', icon: <Lock size={15}/>, label: '配置 SSH 登录监控', onClick: () => setBatch('ssh')},
     ];
 
     return (
         <div className="space-y-4">
             <PageHeader
                 title="探针管理"
-                extra={(
-                    <>
-                        <Form
-                            form={searchForm}
-                            layout="inline"
-                            onFinish={handleSearch}
-                            className="min-w-0 max-sm:w-full"
-                            style={{display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8}}
-                        >
-                            <Form.Item name="keyword" style={{margin: 0}}>
-                                <Input
-                                    allowClear
-                                    placeholder="搜索名称、主机名或 IP"
-                                    style={{width: 220}}
-                                />
-                            </Form.Item>
-                            <Form.Item name="status" style={{margin: 0}}>
-                                <Select
-                                    placeholder="全部状态"
-                                    allowClear
-                                    style={{width: 112}}
-                                    options={[
-                                        {label: '在线', value: 'online'},
-                                        {label: '离线', value: 'offline'},
-                                        {label: '已禁用', value: 'disabled'},
-                                    ]}
-                                />
-                            </Form.Item>
-                            <Form.Item style={{margin: 0}}>
-                                <Space size={8}>
-                                    <Button type="primary" htmlType="submit">查询</Button>
-                                    <Button onClick={handleReset}>重置</Button>
-                                </Space>
-                            </Form.Item>
-                        </Form>
-                        <Dropdown menu={{items: batchMenuItems}} trigger={['click']} disabled={selectedRowKeys.length === 0}>
-                            <Button icon={<Tags size={16}/>} disabled={selectedRowKeys.length === 0}>
-                                批量操作{selectedRowKeys.length > 0 ? ` (${selectedRowKeys.length})` : ''}
-                            </Button>
-                        </Dropdown>
-                    </>
-                )}
+                extra={<Segmented aria-label="表格显示列" value={allColumns ? '全部列' : '常用列'}
+                                  options={['常用列', '全部列']} onChange={value => setAllColumns(value === '全部列')}/>}
                 actions={[
                     {
                         key: 'register',
@@ -707,40 +581,49 @@ const AgentList = () => {
                     {
                         key: 'refresh',
                         label: '刷新',
+                        loading: isFetching,
                         icon: <RefreshCw size={16}/>,
                         onClick: () => refetch(),
                     },
                 ]}
             />
 
-            {tags.length > 0 && (
-                <div className="flex min-h-7 flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-[#646a73] dark:text-[#9ba1ab]">标签：</span>
-                    <Tag.CheckableTag
-                        checked={selectedTags.length === 0}
-                        onChange={() => setSelectedTags([])}
-                        style={{borderRadius: 6, margin: 0}}
-                    >
-                        全部
-                    </Tag.CheckableTag>
-                    {tags.map((tag) => (
-                        <Tag.CheckableTag
-                            key={tag}
-                            checked={selectedTags.includes(tag)}
-                            onChange={(checked) => {
-                                if (checked) {
-                                    setSelectedTags([...selectedTags, tag]);
-                                } else {
-                                    setSelectedTags(selectedTags.filter(t => t !== tag));
-                                }
-                            }}
-                            style={{borderRadius: 6, margin: 0}}
-                        >
-                            {tag}
-                        </Tag.CheckableTag>
-                    ))}
+            <div className="flex flex-wrap items-center gap-2">
+                <div className="max-w-full overflow-x-auto">
+                    <Segmented<AgentStatus> aria-label="探针状态" value={status} onChange={setStatus}
+                        options={(Object.keys(statusLabels) as AgentStatus[]).map(value => ({
+                            value, label: `${statusLabels[value]} ${counts[value]}`,
+                        }))}/>
+                </div>
+                <div className="min-w-0 flex-[1_1_230px] sm:max-w-[320px]">
+                    <Input allowClear prefix={<Search size={15}/>} placeholder="名称、主机名、IP 或备注"
+                           aria-label="搜索探针" value={keyword} onChange={event => setKeyword(event.target.value)}/>
+                </div>
+                {(tags.length > 0 || selectedTags.length > 0) && (
+                    <div className="w-44 max-w-full">
+                        <Select mode="multiple" allowClear placeholder="全部标签" aria-label="筛选标签"
+                                style={{width: '100%'}} maxTagCount="responsive" value={selectedTags}
+                                options={tags.map(tag => ({value: tag, label: tag}))} onChange={setSelectedTags}/>
+                    </div>
+                )}
+                {filtering && <Button type="text" onClick={handleReset}>重置</Button>}
+                <span className="ml-auto text-sm text-[#596273] dark:text-slate-400">共 {filteredAgents.length} 台</span>
+            </div>
+
+            {selectedRowKeys.length > 0 && (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg bg-[#edf3ff] px-4 py-2 dark:bg-blue-500/10">
+                    <span aria-live="polite">
+                        已选 {selectedRowKeys.length} 台{hiddenCount > 0 && `（其中 ${hiddenCount} 台不在当前筛选结果中）`}
+                    </span>
+                    <Dropdown menu={{items: batchMenuItems}} trigger={['click']}>
+                        <Button type="primary">批量操作<ChevronDown size={14}/></Button>
+                    </Dropdown>
+                    <Button type="text" onClick={() => setSelectedRowKeys([])}>取消选择</Button>
                 </div>
             )}
+
+            {isError && <Alert type="error" showIcon title="探针列表加载失败"
+                               action={<Button onClick={() => refetch()}>重试</Button>}/>}
 
             <SortingDisabledContext.Provider
                 value={isLoading || isFetching || orderMutation.isPending || filteredAgents.length < 2}
@@ -751,20 +634,23 @@ const AgentList = () => {
                     onDragEnd={handleDragEnd}
                 >
                     <SortableContext
-                        items={filteredAgents.map(agent => agent.id)}
+                        items={Array.from(visibleIds)}
                         strategy={verticalListSortingStrategy}
                     >
                         <AdminDataTable<Agent>
-                            columns={columns}
+                            columns={displayedColumns}
+                            locale={{emptyText: isError ? '无法获取探针' : filtering ? '没有符合条件的探针' : '暂无探针'}}
                             dataSource={filteredAgents}
                             loading={isLoading || isFetching}
                             rowKey="id"
                             components={{body: {row: SortableRow}}}
-                            scroll={{x: 2600}}
+                            scroll={{x: tableWidth}}
                             tableLayout="fixed"
                             rowSelection={{
                                 selectedRowKeys,
-                                onChange: (keys) => setSelectedRowKeys(keys),
+                                columnWidth: selectionWidth,
+                                fixed: !!md,
+                                onChange: keys => setSelectedRowKeys(keys.map(String)),
                                 preserveSelectedRowKeys: true,
                             }}
                             pagination={false}
@@ -774,69 +660,25 @@ const AgentList = () => {
             </SortingDisabledContext.Provider>
 
             <AgentEditModal
-                open={editModalVisible}
+                open={!!editingAgentId}
                 agentId={editingAgentId}
                 existingTags={tags}
-                onCancel={() => {
-                    setEditModalVisible(false);
-                    setEditingAgentId(undefined);
-                }}
-                onSuccess={() => {
-                    setEditModalVisible(false);
-                    setEditingAgentId(undefined);
-                }}
+                onCancel={closeEdit}
+                onSuccess={closeEdit}
             />
 
-            <BatchTagsModal
-                open={batchTagModalVisible}
-                agentIds={selectedRowKeys as string[]}
-                existingTags={tags}
-                onCancel={() => setBatchTagModalVisible(false)}
-                onSuccess={() => {
-                    setBatchTagModalVisible(false);
-                    setSelectedRowKeys([]);
-                }}
-            />
-
-            <BatchTamperProtectionModal
-                open={batchTamperModalVisible}
-                agentIds={selectedRowKeys as string[]}
-                onCancel={() => setBatchTamperModalVisible(false)}
-                onSuccess={() => {
-                    setBatchTamperModalVisible(false);
-                    setSelectedRowKeys([]);
-                }}
-            />
-
-            <BatchSSHLoginConfigModal
-                open={batchSSHModalVisible}
-                agentIds={selectedRowKeys as string[]}
-                onCancel={() => setBatchSSHModalVisible(false)}
-                onSuccess={() => {
-                    setBatchSSHModalVisible(false);
-                    setSelectedRowKeys([]);
-                }}
-            />
-
-            <BatchVisibilityModal
-                open={batchVisibilityModalVisible}
-                agentIds={selectedRowKeys as string[]}
-                onCancel={() => setBatchVisibilityModalVisible(false)}
-                onSuccess={() => {
-                    setBatchVisibilityModalVisible(false);
-                    setSelectedRowKeys([]);
-                }}
-            />
-
-            <BatchTrafficStatsModal
-                open={batchTrafficModalVisible}
-                agentIds={selectedRowKeys as string[]}
-                onCancel={() => setBatchTrafficModalVisible(false)}
-                onSuccess={() => {
-                    setBatchTrafficModalVisible(false);
-                    setSelectedRowKeys([]);
-                }}
-            />
+            {BatchModal && (
+                <BatchModal
+                    open
+                    agentIds={selectedRowKeys}
+                    existingTags={tags}
+                    onCancel={() => setBatch(undefined)}
+                    onSuccess={() => {
+                        setBatch(undefined);
+                        setSelectedRowKeys([]);
+                    }}
+                />
+            )}
         </div>
     );
 };

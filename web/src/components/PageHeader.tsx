@@ -24,12 +24,12 @@ interface PageHeaderProps {
  */
 export const PageHeader: React.FC<PageHeaderProps> = ({title, extra, actions}) => {
     return (
-        <div className="flex min-h-[42px] flex-wrap items-center justify-between gap-3 max-sm:items-start">
+        <div className="flex min-h-10 flex-wrap items-center justify-between gap-4 max-sm:items-start">
             <div className="max-sm:w-full">
-                <h1 className="m-0 text-xl leading-tight font-semibold tracking-[-0.025em] text-[#1f2329] dark:text-[#e6e8ec] max-sm:pt-1.5 max-sm:text-[19px]">{title}</h1>
+                <h1 className="m-0 text-[clamp(22px,2vw,26px)] leading-tight font-bold tracking-[-0.025em] text-[#18202c] dark:text-[#e6e8ec]">{title}</h1>
             </div>
             {(extra || (actions && actions.length > 0)) && (
-                <div className="flex flex-wrap items-center justify-end gap-[7px] max-sm:w-full max-sm:justify-start max-sm:gap-1.5">
+                <div className="flex flex-wrap items-center justify-end gap-2 max-sm:w-full max-sm:justify-start max-sm:gap-1.5">
                     {extra}
                     {actions?.map((action) => (
                         <div key={action.key} className="shrink-0">

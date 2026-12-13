@@ -1,8 +1,8 @@
-import React, {useState} from 'react';
-import {useSearchParams} from 'react-router-dom';
-import {App, Divider, Select, Tag} from 'antd';
-import type {ColumnsType, TablePaginationConfig} from 'antd/es/table';
-import {Trash2} from 'lucide-react';
+import {App, Select, Tag} from 'antd';
+import type {ColumnsType} from 'antd/es/table';
+import {RefreshCw, Trash2} from 'lucide-react';
+import {ListTools} from '@/components/ListTools';
+import {useListParams} from '@/lib/useListParams';
 import {clearAlertRecords, getAlertRecords} from '@/api/alert.ts';
 import type {AlertRecord} from '@/types';
 import dayjs from 'dayjs';
@@ -15,15 +15,11 @@ import {listAgentsByAdmin} from "@/api/agent.ts";
 const AlertRecordList = () => {
     const {message: messageApi, modal} = App.useApp();
     const queryClient = useQueryClient();
-    const [searchParams, setSearchParams] = useSearchParams();
-    const [selectedAgentId, setSelectedAgentId] = useState<string>('');
-
-    const pageIndex = Number(searchParams.get('pageIndex')) || 1;
-    const pageSize = Number(searchParams.get('pageSize')) || 20;
+    const {pageIndex, pageSize, filter: selectedAgentId, setFilter, handleTableChange} = useListParams('agentId', 20);
 
     // 使用 react-query 获取探针列表
     const {data: agentsData} = useQuery({
-        queryKey: ['agents-for-alert-filter'],
+        queryKey: ['admin', 'agents'],
         queryFn: async () => {
             const response = await listAgentsByAdmin();
             return response.data;
@@ -93,50 +89,35 @@ const AlertRecordList = () => {
 
     // 计算探针选项
     const agentOptions = agentsData?.map((agent) => ({
-        label: agent.name || agent.id,
+        label: agent.name || agent.hostname || agent.id,
         value: agent.id,
     })) || [];
 
     const {
         data: alertPaging,
-        isLoading,
+        isError,
+        refetch,
         isFetching,
     } = useQuery({
         queryKey: ['admin', 'alert-records', pageIndex, pageSize, selectedAgentId],
         queryFn: () => getAlertRecords(pageIndex, pageSize, selectedAgentId || undefined),
     });
 
-    // 处理表格变化
-    const handleTableChange = (newPagination: TablePaginationConfig) => {
-        const nextParams = new URLSearchParams(searchParams);
-        nextParams.set('pageIndex', String(newPagination.current || 1));
-        nextParams.set('pageSize', String(newPagination.pageSize || pageSize));
-        setSearchParams(nextParams);
-    };
-
-    // 处理探针筛选变化
-    const handleAgentChange = (value: string) => {
-        setSelectedAgentId(value || '');
-        const nextParams = new URLSearchParams(searchParams);
-        nextParams.set('pageIndex', '1');
-        nextParams.set('pageSize', String(pageSize));
-        setSearchParams(nextParams);
-    };
-
     // 清空记录
     const handleClear = () => {
         modal.confirm({
             title: '确认清空',
             content: selectedAgentId
-                ? '确定要清空该探针的所有告警记录吗？'
-                : '确定要清空所有告警记录吗？此操作不可恢复！',
+                ? `确定清空探针「${agentOptions.find(item => item.value === selectedAgentId)?.label || selectedAgentId}」的所有告警记录并重置告警状态吗？此操作不可恢复。`
+                : '确定清空所有探针的告警记录并重置告警状态吗？此操作不可恢复。',
             okText: '确定',
-            okType: 'danger',
+            okButtonProps: {danger: true},
             cancelText: '取消',
             onOk: async () => {
                 try {
                     await clearAlertRecords(selectedAgentId || undefined);
                     messageApi.success('清空成功');
+                    if (pageIndex !== 1) setFilter(selectedAgentId);
                     queryClient.invalidateQueries({queryKey: ['admin', 'alert-records']});
                 } catch (error: unknown) {
                     messageApi.error(getErrorMessage(error, '清空失败'));
@@ -146,179 +127,104 @@ const AlertRecordList = () => {
     };
 
     const columns: ColumnsType<AlertRecord> = [
+        {title: '状态', dataIndex: 'status', width: 100, render: getStatusTag},
         {
-            title: 'ID',
-            dataIndex: 'id',
-            width: 80,
-        },
-        {
-            title: '探针',
-            dataIndex: 'agentName',
-            width: 200,
-            ellipsis: true,
-        },
-        {
-            title: '告警类型',
-            dataIndex: 'alertType',
-            width: 120,
-            render: (_, record) => alertTypeMap[record.alertType] || record.alertType,
-        },
-        {
-            title: '规则',
-            dataIndex: 'configName',
-            width: 130,
-            ellipsis: true,
+            title: '探针 / 规则', key: 'agent', width: 185,
             render: (_, record) => {
-                if (record.configName) {
-                    return record.configName;
-                }
-                return (!record.configId || record.configId === 'global') ? '默认规则' : record.configId;
+                const name = record.agentName || record.agentId || '—';
+                const rule = record.configName || (record.configId && record.configId !== 'global' ? record.configId : '默认规则');
+                return (
+                    <div className="space-y-1">
+                        <div className="truncate font-semibold" title={name}>{name}</div>
+                        <div className="truncate text-xs text-[#596273] dark:text-slate-400" title={rule}>{rule}</div>
+                    </div>
+                );
             },
         },
+        {title: '级别', dataIndex: 'level', width: 86, render: getLevelTag},
         {
-            title: '告警消息',
-            dataIndex: 'message',
-            width: 320,
-            ellipsis: true,
+            title: '告警内容', key: 'message', width: 300,
+            render: (_, record) => (
+                <div className="space-y-1">
+                    <div className="font-medium">{alertTypeMap[record.alertType] || record.alertType}</div>
+                    <div className="truncate text-xs text-[#596273] dark:text-slate-400" title={record.message}>{record.message}</div>
+                </div>
+            ),
         },
+        {title: '触发时间', dataIndex: 'firedAt', width: 186, render: value => dayjs(value).format('YYYY-MM-DD HH:mm:ss')},
         {
-            title: '阈值',
-            dataIndex: 'threshold',
-            width: 100,
-            render: (_, record) => {
-                if (record.alertType === 'network') {
-                    return `${record.threshold.toFixed(2)} MB/s`;
-                }
-                if (record.alertType === 'cert' || record.alertType === 'agent_expire') {
-                    return `${record.threshold.toFixed(0)} 天`;
-                }
-                if (record.alertType === 'service' || record.alertType === 'agent_offline') {
-                    return `${record.threshold.toFixed(0)} 秒`;
-                }
-                return `${record.threshold.toFixed(2)}%`;
-            },
-        },
-        {
-            title: '告警值',
-            dataIndex: 'actualValue',
-            width: 100,
-            render: (_, record) => {
-                if (record.alertType === 'network') {
-                    return `${record.actualValue.toFixed(2)} MB/s`;
-                }
-                if (record.alertType === 'cert' || record.alertType === 'agent_expire') {
-                    return `${record.actualValue.toFixed(0)} 天`;
-                }
-                if (record.alertType === 'service' || record.alertType === 'agent_offline') {
-                    return `${record.actualValue.toFixed(0)} 秒`;
-                }
-                return `${record.actualValue.toFixed(2)}%`;
-            },
-        },
-        {
-            title: '恢复值',
-            dataIndex: 'resolvedValue',
-            width: 100,
-            render: (_, record) => {
-                // 只有已恢复的告警才显示恢复值
-                if (record.status !== 'resolved' || record.resolvedValue === undefined) {
-                    return '-';
-                }
-                if (record.alertType === 'network') {
-                    return `${record.resolvedValue.toFixed(2)} MB/s`;
-                }
-                if (record.alertType === 'cert' || record.alertType === 'agent_expire') {
-                    return `${record.resolvedValue.toFixed(0)} 天`;
-                }
-                if (record.alertType === 'service' || record.alertType === 'agent_offline') {
-                    return record.resolvedValue === 0 ? '已在线' : `${record.resolvedValue.toFixed(0)} 秒`;
-                }
-                return `${record.resolvedValue.toFixed(2)}%`;
-            },
-        },
-        {
-            title: '告警级别',
-            dataIndex: 'level',
-            width: 100,
-            render: (_, record) => getLevelTag(record.level),
-        },
-        {
-            title: '状态',
-            dataIndex: 'status',
-            width: 100,
-            render: (_, record) => getStatusTag(record.status),
-        },
-        {
-            title: '触发时间',
-            dataIndex: 'firedAt',
-            width: 180,
-            render: (_, record) => dayjs(record.firedAt).format('YYYY-MM-DD HH:mm:ss'),
-        },
-        {
-            title: '恢复时间',
-            dataIndex: 'resolvedAt',
-            width: 180,
-            render: (_, record) =>
-                record.resolvedAt ? dayjs(record.resolvedAt).format('YYYY-MM-DD HH:mm:ss') : '-',
-        },
-        {
-            title: '持续时间',
-            dataIndex: 'duration',
-            width: 130,
+            title: '持续时间', key: 'duration', width: 130,
             render: (_, record) => formatDuration(record.firedAt, record.resolvedAt, record.status),
         },
     ];
 
     return (
-        <div className={'space-y-4'}>
-            <PageHeader
-                title="告警记录"
-                extra={(
-                    <Select
-                        placeholder="选择探针"
-                        allowClear
-                        showSearch={{
-                            filterOption: (inputValue, option) =>
-                                (option?.label?.toString() ?? '').toLowerCase().includes(inputValue.toLowerCase()),
-                        }}
-                        style={{width: 200}}
-                        value={selectedAgentId || undefined}
-                        onChange={handleAgentChange}
-                        options={agentOptions}
-                    />
-                )}
-                actions={[
-                    {
-                        key: 'clear',
-                        label: '清空记录',
-                        icon: <Trash2 className="h-4 w-4"/>,
-                        type: 'primary',
-                        danger: true,
-                        onClick: handleClear,
-                    },
-                ]}
-            />
-
+        <div className="space-y-4">
+            <PageHeader title="告警记录" actions={[
+                {key: 'refresh', label: '刷新', icon: <RefreshCw size={16}/>, loading: isFetching, onClick: () => refetch()},
+                {
+                    key: 'clear', label: selectedAgentId ? '清空该探针记录' : '清空全部记录',
+                    icon: <Trash2 size={16}/>, danger: true, onClick: handleClear,
+                    disabled: isFetching || isError || !alertPaging?.total,
+                },
+            ]}/>
+            <ListTools total={alertPaging?.total} error={isError}>
+                <div className="w-full sm:w-72">
+                    <Select placeholder="全部探针" aria-label="按探针筛选" allowClear showSearch={{optionFilterProp: 'label'}}
+                            style={{width: '100%'}} value={selectedAgentId || undefined}
+                            onChange={value => setFilter(value || '')} options={agentOptions}/>
+                </div>
+            </ListTools>
             <AdminDataTable<AlertRecord>
-                    columns={columns}
-                    dataSource={alertPaging?.items || []}
-                    loading={isLoading || isFetching}
-                    rowKey="id"
-                    scroll={{x: 1700}}
-                    tableLayout="fixed"
-                    pagination={{
-                        current: pageIndex,
-                        pageSize,
-                        total: alertPaging?.total || 0,
-                        showSizeChanger: true,
-                        showQuickJumper: true,
-                        pageSizeOptions: ['10', '20', '50', '100'],
-                        showTotal: (total) => `共 ${total} 条`,
-                    }}
-                    onChange={handleTableChange}
+                columns={columns}
+                dataSource={alertPaging?.items || []}
+                loading={isFetching}
+                rowKey="id"
+                scroll={{x: 1035}}
+                tableLayout="fixed"
+                locale={{emptyText: isError ? '无法获取告警记录' : '暂无告警记录'}}
+                expandable={{expandedRowRender: record => <AlertDetails record={record}/>, columnWidth: 48}}
+                pagination={{
+                    current: pageIndex, pageSize, total: alertPaging?.total || 0,
+                    showSizeChanger: true, showQuickJumper: true, pageSizeOptions: [10, 20, 50, 100],
+                }}
+                onChange={handleTableChange}
             />
         </div>
     );
 };
+
+function formatValue(type: string, value?: number, resolved = false) {
+    if (value == null) return '—';
+    if (type === 'network') return `${value.toFixed(2)} MB/s`;
+    if (type === 'cert' || type === 'agent_expire') return `${value.toFixed(0)} 天`;
+    if (type === 'service' || type === 'agent_offline') {
+        return resolved && value === 0 ? '已在线' : `${value.toFixed(0)} 秒`;
+    }
+    return `${value.toFixed(2)}%`;
+}
+
+function AlertDetails({record}: {record: AlertRecord}) {
+    const fields = [
+        ['记录 ID', record.id],
+        ['阈值', formatValue(record.alertType, record.threshold)],
+        ['告警值', formatValue(record.alertType, record.actualValue)],
+        ['恢复值', record.status === 'resolved' ? formatValue(record.alertType, record.resolvedValue, true) : '—'],
+        ['恢复时间', record.resolvedAt ? dayjs(record.resolvedAt).format('YYYY-MM-DD HH:mm:ss') : '—'],
+    ];
+    return (
+        <div className="sticky left-0 w-fit max-w-[calc(100vw-64px)] space-y-3 px-2 py-1 lg:max-w-[calc(100vw-340px)]">
+            <div className="whitespace-pre-wrap wrap-anywhere">{record.message}</div>
+            <dl className="m-0 flex flex-wrap gap-x-10 gap-y-3">
+                {fields.map(([label, value]) => (
+                    <div key={label}>
+                        <dt className="text-xs text-[#596273] dark:text-slate-400">{label}</dt>
+                        <dd className="m-0 mt-1">{value}</dd>
+                    </div>
+                ))}
+            </dl>
+        </div>
+    );
+}
 
 export default AlertRecordList;

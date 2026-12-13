@@ -1,9 +1,12 @@
-import {type RefObject} from 'react';
+import {useRef} from 'react';
+import {Button, Tooltip} from 'antd';
+import {Moon, Sun} from 'lucide-react';
 import {flushSync} from 'react-dom';
 import {useColorMode} from '@/shared/contexts/ColorModeContext';
 
 /** 切换明暗模式，支持 View Transition API 的圆形扩散动画。 */
-export function useThemeToggle(themeButtonRef: RefObject<HTMLButtonElement | null>) {
+export function ThemeToggle() {
+    const themeButtonRef = useRef<HTMLButtonElement>(null);
     const {resolvedColorMode: appliedTheme, setColorMode: setTheme} = useColorMode();
 
     const toggleTheme = async () => {
@@ -18,11 +21,11 @@ export function useThemeToggle(themeButtonRef: RefObject<HTMLButtonElement | nul
             return;
         }
 
+        const {top, left, width, height} = themeButtonRef.current.getBoundingClientRect();
         await document.startViewTransition(() => {
             flushSync(() => setTheme(newTheme));
         }).ready;
 
-        const {top, left, width, height} = themeButtonRef.current.getBoundingClientRect();
         const x = left + width / 2;
         const y = top + height / 2;
         const right = window.innerWidth - left;
@@ -40,5 +43,11 @@ export function useThemeToggle(themeButtonRef: RefObject<HTMLButtonElement | nul
         );
     };
 
-    return {appliedTheme, toggleTheme};
+    const label = appliedTheme === 'dark' ? '切换到浅色模式' : '切换到暗黑模式';
+    return (
+        <Tooltip title={label}>
+            <Button ref={themeButtonRef} type="text" onClick={toggleTheme} aria-label={label}
+                    icon={appliedTheme === 'dark' ? <Sun size={17}/> : <Moon size={17}/>}/>
+        </Tooltip>
+    );
 }

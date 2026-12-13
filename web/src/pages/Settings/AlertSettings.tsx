@@ -5,7 +5,7 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {listAlertRules, deleteAlertRule, enableAlertRule, disableAlertRule} from '@/api/alertRule.ts';
 import type {AlertRule} from '@/types';
 import {getErrorMessage} from '@/lib/utils';
-import {SettingsSection} from './SettingsSection';
+import {SettingsSection, SettingsStatus} from './SettingsSection';
 import AlertRuleModal from './AlertRuleModal';
 
 // 通知渠道类型中文名（与通知渠道设置页保持一致）
@@ -32,7 +32,7 @@ const AlertSettings = () => {
     const [editingRule, setEditingRule] = useState<AlertRule | undefined>(undefined);
 
     // 告警规则列表
-    const {data: rulePage} = useQuery({
+    const {data: rulePage, isLoading, isError, refetch} = useQuery({
         queryKey: ['admin', 'alert-rules'],
         queryFn: () => listAlertRules(),
     });
@@ -109,12 +109,14 @@ const AlertSettings = () => {
         );
     };
 
+    if (isLoading || isError) return <SettingsStatus loading={isLoading} retry={refetch}/>;
+
     return (
         <div>
             <SettingsSection
                 title="告警规则"
                 divided={false}
-                description="主机按优先级（数字越小越优先）命中第一条启用的规则；未命中任何规则的主机不产生告警与通知。每条规则可配置阈值、每日计划维护、事件通知开关与推送渠道。"
+                description="每台主机只应用第一条匹配的启用规则。优先级数字越小越靠前，未匹配的主机不发送告警。"
                 extra={(
                     <Button
                         type="primary"
@@ -129,7 +131,7 @@ const AlertSettings = () => {
                 )}
             >
                 {rules.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-[#e8ebf0] py-8 text-center text-sm text-[#98a0ab] dark:border-[#272b33] dark:text-[#7d8590]">
+                    <div className="rounded-lg border border-dashed border-[#e7e9ee] py-8 text-center text-sm text-[#626c7b] dark:border-[#272b33] dark:text-[#7d8590]">
                         暂无告警规则，所有主机均不会产生告警
                     </div>
                 ) : (
@@ -137,11 +139,11 @@ const AlertSettings = () => {
                         {rules.map((rule) => (
                             <div
                                 key={rule.id}
-                                className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-[#e8ebf0] px-3.5 py-3 dark:border-[#272b33]"
+                                className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-[#e7e9ee] px-3.5 py-3 dark:border-[#272b33]"
                             >
-                                <div className="min-w-0 flex-1">
+                                <div className="min-w-0 flex-1 max-sm:basis-full">
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <span className="text-[13px] font-medium text-[#1f2329] dark:text-[#e6e8ec]">
+                                        <span className="wrap-anywhere text-sm font-semibold text-[#1f2329] dark:text-[#e6e8ec]">
                                             {rule.name}
                                         </span>
                                         <Tag color="gold" style={{margin: 0}}>
@@ -162,6 +164,7 @@ const AlertSettings = () => {
                                 <div className="flex shrink-0 items-center gap-2">
                                     <Switch
                                         size="small"
+                                        aria-label={`启用规则 ${rule.name}`}
                                         checked={rule.enabled}
                                         loading={toggleRuleMutation.isPending && toggleRuleMutation.variables?.id === rule.id}
                                         onChange={() => toggleRuleMutation.mutate(rule)}

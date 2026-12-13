@@ -1,5 +1,6 @@
+import {SettingsActions, SettingsStatus} from './SettingsSection';
 import {useEffect, useState} from 'react';
-import {App, Button, Form, Input, InputNumber, Select, Space, Spin, Switch, Tag} from 'antd';
+import {App, Button, Form, Input, InputNumber, Select, Space, Switch, Tag} from 'antd';
 import {Bell, Bot, Building2, ExternalLink, Mail, MessageSquare, Smartphone, TestTube, Webhook, type LucideIcon} from 'lucide-react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
@@ -159,7 +160,7 @@ const NotificationChannels = () => {
     };
 
     // 获取通知渠道列表
-    const {data: channels = [], isLoading} = useQuery({
+    const {data: channels = [], isLoading, isError, refetch} = useQuery({
         queryKey: ['notificationChannels'],
         queryFn: getNotificationChannels,
     });
@@ -374,13 +375,7 @@ const NotificationChannels = () => {
     const selectedEnabled = enabledMap[selectedChannel.type];
     const testingSelected = testMutation.isPending && testMutation.variables === selectedChannel.type;
 
-    if (isLoading) {
-        return (
-            <div className="flex justify-center items-center py-20">
-                <Spin/>
-            </div>
-        );
-    }
+    if (isLoading || isError) return <SettingsStatus loading={isLoading} retry={refetch}/>;
 
     const fieldGridClass = 'grid gap-x-4 sm:grid-cols-2';
 
@@ -732,13 +727,13 @@ const NotificationChannels = () => {
             onFinishFailed={({errorFields}) => handleValidateFailed(errorFields)}
             onValuesChange={() => setDirty(true)}
         >
-            <div className="grid items-start gap-6 xl:grid-cols-[248px_minmax(0,1fr)]">
+            <div className="grid items-start gap-6 lg:grid-cols-[230px_minmax(0,1fr)]">
                 {/* 渠道列表 */}
                 <div>
                     <div className="mb-2 px-2 text-xs text-[#646a73] dark:text-[#9ba1ab]">
-                        点击渠道查看配置，开关控制启用状态
+                        选择渠道并设置启用状态
                     </div>
-                    <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-1">
+                    <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-1">
                         {CHANNELS.map((channel) => {
                             const Icon = channel.icon;
                             const enabled = enabledMap[channel.type];
@@ -747,9 +742,9 @@ const NotificationChannels = () => {
                                 <div
                                     key={channel.type}
                                     className={cn(
-                                        'flex min-w-0 items-center gap-2 rounded-[10px] px-2 py-1.5 transition-colors',
+                                        'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 transition-colors',
                                         selected
-                                            ? 'bg-[#eaf2ff] dark:bg-[#1677ff]/15'
+                                            ? 'bg-[#edf3ff] dark:bg-[#1677ff]/15'
                                             : 'hover:bg-[#f5f6f8] dark:hover:bg-[#20242c]',
                                     )}
                                 >
@@ -771,7 +766,7 @@ const NotificationChannels = () => {
                                             <span className="block truncate text-[13px] font-medium text-[#1f2329] dark:text-[#e6e8ec]">
                                                 {channel.name}
                                             </span>
-                                            <span className="block truncate text-xs text-[#98a0ab] dark:text-[#7d8590]">
+                                            <span className="block truncate text-xs text-[#626c7b] dark:text-[#7d8590]">
                                                 {enabled ? '已启用' : '未启用'}
                                             </span>
                                         </span>
@@ -834,7 +829,7 @@ const NotificationChannels = () => {
                     {!selectedEnabled && (
                         <div className="flex items-center gap-2 rounded-lg bg-[#f5f6f8] px-3.5 py-2.5 text-xs text-[#646a73] dark:bg-[#1c2028] dark:text-[#9ba1ab]">
                             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-60"/>
-                            当前渠道未启用，打开左侧的开关后即可编辑配置。
+                            当前渠道未启用，启用后即可编辑配置。
                         </div>
                     )}
 
@@ -846,19 +841,18 @@ const NotificationChannels = () => {
                     ))}
 
                     {selectedType === 'webhook' && <NotificationCustomHelp/>}
-
-                    <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-[#e8ebf0] pt-4 dark:border-[#272b33]">
-                        <Button type="primary" htmlType="submit" loading={saveMutation.isPending}>
-                            保存配置
-                        </Button>
-                        {dirty && (
-                            <span className="text-xs text-amber-600 dark:text-amber-400">
-                                配置尚未保存，保存后才能发送测试通知。
-                            </span>
-                        )}
-                    </div>
                 </div>
             </div>
+            <SettingsActions>
+                <Button type="primary" htmlType="submit" loading={saveMutation.isPending}>
+                    保存配置
+                </Button>
+                {dirty && (
+                    <span className="text-xs text-amber-600 dark:text-amber-400">
+                        配置尚未保存，保存后才能发送测试通知。
+                    </span>
+                )}
+            </SettingsActions>
         </Form>
     );
 };

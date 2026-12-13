@@ -114,3 +114,10 @@
 .dark .thin-scrollbar::-webkit-scrollbar-thumb {
     background: #475569;
 }
+
+/* 仅后台工作区使用内部滚动，登录与认证页保留文档滚动。 */
+html:has(.admin-layout),
+body:has(.admin-layout) {
+    min-height: 0;
+    overflow: hidden;
+}

@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {
+    Alert,
     App,
     Button,
     Col,
@@ -49,7 +50,7 @@ const TrafficStats: React.FC<TrafficStatsProps> = ({agentId}) => {
     };
 
     // 获取流量统计
-    const {data: stats, isLoading} = useQuery<TrafficStatsType>({
+    const {data: stats, isLoading, isError, refetch} = useQuery<TrafficStatsType>({
         queryKey: ['trafficStats', agentId],
         queryFn: async () => {
             const response = await getTrafficStats(agentId);
@@ -163,8 +164,10 @@ const TrafficStats: React.FC<TrafficStatsProps> = ({agentId}) => {
         return `${start} ~ ${dayjs(periodEnd).format('YYYY-MM-DD')}`;
     };
 
+    if (isError) return <Alert type="error" showIcon title="流量统计加载失败" action={<Button onClick={() => refetch()}>重试</Button>}/>;
+
     return (
-        <Row gutter={16}>
+        <Row gutter={[24, 24]}>
             {/* 左侧：流量配置 */}
             <Col xs={24} lg={10}>
                     <div className="flex items-center gap-2 mb-2 text-[15px] font-semibold text-[#1f2329] dark:text-[#e6e8ec]">
@@ -179,7 +182,7 @@ const TrafficStats: React.FC<TrafficStatsProps> = ({agentId}) => {
                         <>
                         <Form
                             form={form}
-                            className="mt-4"
+                            style={{marginTop: 16}}
                             layout="vertical"
                             initialValues={{
                                 trafficType: 'recv',
@@ -283,16 +286,16 @@ const TrafficStats: React.FC<TrafficStatsProps> = ({agentId}) => {
                 </Col>
 
                 {/* 右侧：流量统计 */}
-                <Col xs={24} lg={12}>
-                    <div className={'max-w-[400px]'}>
-                        <div className="rounded-md border border-[#e8ebf0] bg-white p-5 dark:border-[#272b33] dark:bg-[#1c2028]">
+                <Col xs={24} lg={14}>
+                    <div className="min-w-0">
+                        <div className="rounded-lg border border-[#e7e9ee] bg-white p-5 dark:border-[#272b33] dark:bg-[#1c2028]">
                             <div className="text-[15px] font-semibold text-[#1f2329] dark:text-[#e6e8ec]">
                                 流量使用情况
                             </div>
-                            {stats && stats.enabled ? (
+                            {isLoading ? <div className="grid place-items-center py-12"><Spin/></div> : stats?.enabled ? (
                                 <div className="mt-4 flex flex-col gap-5">
                                     {/* 基础统计 */}
-                                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                                    <div className="grid grid-cols-[repeat(auto-fit,minmax(132px,1fr))] gap-4">
                                         <Statistic
                                             title="已使用流量"
                                             value={formatBytes(stats.used)}

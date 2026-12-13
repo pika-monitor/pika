@@ -1,3 +1,5 @@
+import {clearSession} from '@/lib/session';
+
 const BASE_URL = '/api';
 const DEFAULT_TIMEOUT = 30000;
 
@@ -78,17 +80,11 @@ const sendRequest = async <T>(url: string, config: RequestConfig = {}): Promise<
 
         const data = await parseResponseData(response);
 
-        if (response.status === 401) {
-            localStorage.removeItem('token');
-            localStorage.removeItem('userInfo');
-            if (window.location.pathname.startsWith('/admin')) {
-                window.location.href = '/admin/login';
+        if (response.status === 401 && url.startsWith('/admin/')) {
+            clearSession();
+            if (window.location.pathname.startsWith('/admin/')) {
+                window.location.replace('/admin/login');
             }
-            throw new HttpError('未认证或认证已过期', {
-                status: response.status,
-                statusText: response.statusText,
-                data,
-            });
         }
 
         if (!response.ok) {

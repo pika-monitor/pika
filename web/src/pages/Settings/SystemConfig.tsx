@@ -1,330 +1,122 @@
-import { useEffect, useState } from 'react';
-import { App, Button, Form, Input, Radio, Space, Spin, Upload } from 'antd';
-import { Upload as UploadIcon, Grid3x3, List } from 'lucide-react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { SystemConfig } from '@/api/property.ts';
-import { getSystemConfig, saveSystemConfig } from '@/api/property.ts';
-import { getErrorMessage } from '@/lib/utils.ts';
-import type { RcFile } from 'antd/es/upload/interface';
-import {SettingsActions, SettingsSection} from './SettingsSection';
+import {useCallback, useEffect, useState} from 'react';
+import {App, Button, Form, Input, Radio, Upload} from 'antd';
+import {Image as ImageIcon, Upload as UploadIcon} from 'lucide-react';
+import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {getSystemConfig, saveSystemConfig, type SystemConfig} from '@/api/property';
+import {getErrorMessage} from '@/lib/utils';
+import {SettingsActions, SettingsSection, SettingsStatus} from './SettingsSection';
 
-const SystemConfigComponent = () => {
-    const [form] = Form.useForm();
-    const { message: messageApi } = App.useApp();
+const names = [
+    {name: 'systemNameZh', other: 'systemNameEn', label: '中文名称', example: '皮卡监控'},
+    {name: 'systemNameEn', other: 'systemNameZh', label: '英文名称', example: 'Pika Monitor'},
+] as const;
+
+export default function SystemConfigComponent() {
+    const [form] = Form.useForm<SystemConfig>();
+    const {message} = App.useApp();
     const queryClient = useQueryClient();
-    const [logoPreview, setLogoPreview] = useState<string>('');
+    const nameZh = Form.useWatch('systemNameZh', form);
+    const nameEn = Form.useWatch('systemNameEn', form);
+    const [logo, setLogo] = useState('');
     const [uploading, setUploading] = useState(false);
-
-    // 获取系统配置
-    const { data: config, isLoading } = useQuery({
+    const {data: config, isLoading, isError, refetch} = useQuery({
         queryKey: ['systemConfig'],
         queryFn: getSystemConfig,
     });
 
-    // 保存系统配置 mutation
-    const saveMutation = useMutation({
+    const save = useMutation({
         mutationFn: saveSystemConfig,
         onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: ['systemConfig'] });
-            await queryClient.invalidateQueries({ queryKey: ['runtime-config'] });
-            messageApi.success('保存成功，公开页面刷新后生效');
+            await Promise.all([
+                queryClient.invalidateQueries({queryKey: ['systemConfig']}),
+                queryClient.invalidateQueries({queryKey: ['runtime-config']}),
+            ]);
+            message.success('保存成功，刷新公开页面后生效');
         },
-        onError: (error: unknown) => {
-            messageApi.error(getErrorMessage(error, '保存失败'));
-        },
+        onError: error => message.error(getErrorMessage(error, '保存失败')),
     });
 
-    // 初始化系统配置表单
-    useEffect(() => {
-        if (config) {
-            form.setFieldsValue({
-                systemNameEn: config.systemNameEn,
-                systemNameZh: config.systemNameZh,
-                icpCode: config.icpCode,
-                defaultView: config.defaultView ?? true, // 默认为 grid 视图
-                customCSS: config.customCSS,
-                customJS: config.customJS,
-            });
-            if (config.logoBase64) {
-                setLogoPreview(config.logoBase64);
-            }
-        }
+    const reset = useCallback(() => {
+        if (!config) return;
+        form.setFieldsValue({...config, defaultView: config.defaultView === 'list' ? 'list' : 'grid'});
+        setLogo(config.logoBase64 || '');
     }, [config, form]);
 
-    // 将文件转换为 base64
-    const fileToBase64 = (file: RcFile): Promise<string> => {
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.readAsDataURL(file);
-            reader.onload = () => resolve(reader.result as string);
-            reader.onerror = (error) => reject(error);
-        });
-    };
+    useEffect(reset, [reset]);
 
-    // 处理图片上传前的验证
-    const beforeUpload = (file: RcFile) => {
-        const isImage = file.type.startsWith('image/');
-        if (!isImage) {
-            messageApi.error('只能上传图片文件！');
+    const previewLogo = (file: File) => {
+        if (!file.type.startsWith('image/') || file.size > 500 * 1024) {
+            message.error('请选择不超过 500 KB 的图片');
             return false;
         }
-
-        // 限制大小为 500KB
-        const isLt500K = file.size / 1024 < 500;
-        if (!isLt500K) {
-            messageApi.error('图片大小不能超过 500KB！');
-            return false;
-        }
-
-        // 转换为 base64
+        const reader = new FileReader();
+        reader.onload = () => setLogo(String(reader.result));
+        reader.onerror = () => message.error('无法读取图片，请重新选择');
+        reader.onloadend = () => setUploading(false);
         setUploading(true);
-        fileToBase64(file)
-            .then((base64) => {
-                setLogoPreview(base64);
-                setUploading(false);
-            })
-            .catch((error) => {
-                console.error('转换图片失败:', error);
-                messageApi.error('转换图片失败');
-                setUploading(false);
-            });
-
-        return false; // 阻止自动上传
+        reader.readAsDataURL(file);
+        return false;
     };
 
-    const handleSave = async () => {
-        try {
-            const values = await form.validateFields();
-            saveMutation.mutate({
-                systemNameEn: values.systemNameEn,
-                systemNameZh: values.systemNameZh,
-                logoBase64: logoPreview,
-                icpCode: values.icpCode || '',
-                defaultView: values.defaultView ?? true,
-                customCSS: values.customCSS || '',
-                customJS: values.customJS || '',
-            } as SystemConfig);
-        } catch (error) {
-            // 表单验证失败
-        }
-    };
-
-    const handleReset = () => {
-        // 重置为当前配置的值
-        if (config) {
-            form.setFieldsValue({
-                systemNameEn: config.systemNameEn,
-                systemNameZh: config.systemNameZh,
-                icpCode: config.icpCode,
-                defaultView: config.defaultView ?? true,
-                customCSS: config.customCSS,
-                customJS: config.customJS,
-            });
-            setLogoPreview(config.logoBase64 || '');
-        }
-    };
-
-    // 获取 Logo 显示 URL
-    const getLogoUrl = () => {
-        if (logoPreview) {
-            return logoPreview;
-        }
-        return '/logo.png';
-    };
-
-    if (isLoading) {
-        return (
-            <div className="flex justify-center items-center py-20">
-                <Spin />
-            </div>
-        );
-    }
+    if (isLoading || isError) return <SettingsStatus loading={isLoading} retry={refetch}/>;
 
     return (
-        <div>
-            <Form form={form} layout="vertical" onFinish={handleSave}>
-                <SettingsSection
-                    title="系统基本信息"
-                    divided={false}
-                    description="展示在公开页面顶部的系统名称、Logo 与底部备案信息。"
-                >
-                    <div className="grid gap-x-4 sm:grid-cols-2">
-                        <Form.Item
-                            label="系统英文名称"
-                            name="systemNameEn"
-                            dependencies={['systemNameZh']}
-                            rules={[
-                                ({ getFieldValue }) => ({
-                                    validator(_, value) {
-                                        if (!value && !getFieldValue('systemNameZh')) {
-                                            return Promise.reject(new Error('系统英文名称和中文名称不能同时为空'));
-                                        }
-                                        return Promise.resolve();
-                                    },
-                                }),
-                                { max: 50, message: '系统名称不能超过 50 个字符' },
-                            ]}
-                        >
-                            <Input placeholder="例如：Pika Monitor" />
-                        </Form.Item>
-
-                        <Form.Item
-                            label="系统中文名称"
-                            name="systemNameZh"
-                            dependencies={['systemNameEn']}
-                            rules={[
-                                ({ getFieldValue }) => ({
-                                    validator(_, value) {
-                                        if (!value && !getFieldValue('systemNameEn')) {
-                                            return Promise.reject(new Error('系统英文名称和中文名称不能同时为空'));
-                                        }
-                                        return Promise.resolve();
-                                    },
-                                }),
-                                { max: 50, message: '系统名称不能超过 50 个字符' },
-                            ]}
-                        >
-                            <Input placeholder="例如：皮卡监控" />
-                        </Form.Item>
+        <Form form={form} layout="vertical" scrollToFirstError disabled={save.isPending}
+              onFinish={values => save.mutate({...values, logoBase64: logo})}>
+            <SettingsSection title="站点信息" divided={false} description="中文名称和英文名称至少填写一项。">
+                <div className="mb-5 flex flex-wrap items-center gap-4 rounded-lg bg-[#f6f7f9] p-4 dark:bg-[#1c2028]">
+                    <div className="grid size-14 shrink-0 place-items-center rounded-lg border border-[#e7e9ee] bg-white dark:border-[#30343d] dark:bg-[#171a21]">
+                        {logo ? <img src={logo} alt="站点 Logo 预览" className="size-10 object-contain"/>
+                            : <ImageIcon size={22} color="#8490a2"/>}
                     </div>
-
-                    <Form.Item
-                        label="ICP 备案号"
-                        name="icpCode"
-                        rules={[
-                            { max: 50, message: 'ICP 备案号不能超过 50 个字符' },
-                        ]}
-                        tooltip="ICP 备案号将显示在公共页面底部，例如：京ICP备12345678号"
-                    >
-                        <Input placeholder="例如：京ICP备12345678号" />
-                    </Form.Item>
-
-                    <Form.Item
-                        label="默认视图模式"
-                        name="defaultView"
-                        tooltip="选择公共页面默认显示的视图模式"
-                    >
-                        <Radio.Group>
-                            <Radio.Button value="grid">
-                                <Space size={4}>
-                                    <Grid3x3 size={16} />
-                                    <span>网格视图</span>
-                                </Space>
-                            </Radio.Button>
-                            <Radio.Button value="list">
-                                <Space size={4}>
-                                    <List size={16} />
-                                    <span>列表视图</span>
-                                </Space>
-                            </Radio.Button>
-                        </Radio.Group>
-                    </Form.Item>
-
-                    <Form.Item
-                        label="系统 Logo"
-                        tooltip="上传系统 Logo，建议使用正方形图片，尺寸为 256x256 或更大，文件大小不超过 500KB"
-                    >
-                        <Upload
-                            accept="image/*"
-                            showUploadList={false}
-                            beforeUpload={beforeUpload}
-                            disabled={uploading}
-                        >
-                            <Button icon={<UploadIcon size={16} />} loading={uploading}>
-                                {uploading ? '处理中...' : '上传 Logo'}
-                            </Button>
+                    <div className="min-w-0 flex-1 wrap-anywhere" aria-label="站点名称预览">
+                        <div className="text-base font-semibold">{nameZh || nameEn || '站点名称'}</div>
+                        {nameZh && nameEn && <div className="text-sm text-[#596273] dark:text-slate-400">{nameEn}</div>}
+                    </div>
+                    <div className="sm:text-right max-sm:w-full">
+                        <Upload accept="image/*" showUploadList={false} beforeUpload={previewLogo} disabled={uploading || save.isPending}>
+                            <Button icon={<UploadIcon size={15}/>} loading={uploading}>更换 Logo</Button>
                         </Upload>
-                    </Form.Item>
-                </SettingsSection>
-
-                <SettingsSection
-                    title="自定义代码"
-                    description="将注入到公开页面顶部的 style 与 script 标签中，修改后刷新公开页面生效。"
-                >
-                    <div className="grid gap-x-4 lg:grid-cols-2">
-                        <Form.Item
-                            label="自定义 CSS"
-                            name="customCSS"
-                            tooltip="输入自定义 CSS 代码，将注入到页面 <style> 标签中"
-                        >
-                            <Input.TextArea
-                                placeholder="例如：body { background-color: #f0f0f0; }"
-                                rows={6}
-                            />
-                        </Form.Item>
-
-                        <Form.Item
-                            label="自定义 JS"
-                            name="customJS"
-                            tooltip="输入自定义 JavaScript 代码，将注入到页面 <script> 标签中"
-                        >
-                            <Input.TextArea
-                                placeholder="例如：console.log('Hello World');"
-                                rows={6}
-                            />
-                        </Form.Item>
+                        <p className="mt-2 mb-0 text-xs text-[#596273] dark:text-slate-400">建议使用 256 × 256 像素的方形图片，最大 500 KB</p>
                     </div>
-                </SettingsSection>
-
-                <SettingsSection title="预览效果">
-                    <Form.Item noStyle shouldUpdate>
-                        {({ getFieldValue }) => {
-                            const systemNameEn = getFieldValue('systemNameEn') || '';
-                            const systemNameZh = getFieldValue('systemNameZh') || '';
-
-                            // 与 PublicHeader 相同的分割逻辑
-                            let leftName = '';
-                            let rightName = '';
-
-                            if (systemNameEn) {
-                                // 优先在空格处分割
-                                const spaceIndex = systemNameEn.indexOf(' ');
-                                if (spaceIndex > 0) {
-                                    leftName = systemNameEn.substring(0, spaceIndex);
-                                    rightName = systemNameEn.substring(spaceIndex); // 保留空格
-                                } else {
-                                    // 如果没有空格，从中间分割
-                                    const mid = Math.floor(systemNameEn.length / 2);
-                                    leftName = systemNameEn.substring(0, mid);
-                                    rightName = systemNameEn.substring(mid);
-                                }
-                            }
-
-                            return (
-                                <div className="flex items-center gap-3 p-4 bg-slate-50 dark:bg-slate-800 rounded-lg">
-                                    <img
-                                        src={getLogoUrl()}
-                                        alt="Logo 预览"
-                                        className="h-8 w-8 sm:h-9 sm:w-9 object-contain rounded-md"
-                                        onError={(e) => {
-                                            e.currentTarget.src = '/logo.png';
-                                        }}
-                                    />
-                                    <div>
-                                        <h1 className="text-2xl font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-500 dark:from-cyan-400 dark:via-blue-400 dark:to-purple-400 uppercase italic">
-                                            {leftName}<span className="text-slate-800 dark:text-white">{rightName}</span>
-                                        </h1>
-                                        <p className="text-xs text-slate-500 dark:text-cyan-500 font-mono tracking-[0.3em] uppercase">
-                                            {systemNameZh}
-                                        </p>
-                                    </div>
-                                </div>
-                            );
-                        }}
+                </div>
+                <div className="grid gap-x-6 sm:grid-cols-2">
+                    {names.map(({name, other, label, example}) => (
+                        <Form.Item key={name} name={name} label={label} dependencies={[other]} rules={[
+                            ({getFieldValue}) => ({
+                                validator: (_, value) => value?.trim() || getFieldValue(other)?.trim()
+                                    ? Promise.resolve() : Promise.reject(new Error('请至少填写一个名称')),
+                            }),
+                            {max: 50, message: '名称不能超过 50 个字符'},
+                        ]}>
+                            <Input placeholder={example}/>
+                        </Form.Item>
+                    ))}
+                    <Form.Item label="ICP 备案号" name="icpCode" rules={[{max: 50, message: '备案号不能超过 50 个字符'}]}>
+                        <Input placeholder="例如：京ICP备12345678号"/>
                     </Form.Item>
-                </SettingsSection>
-
-                <SettingsActions>
-                    <Button type="primary" htmlType="submit" loading={saveMutation.isPending}>
-                        保存配置
-                    </Button>
-                    <Button onClick={handleReset}>
-                        恢复默认
-                    </Button>
-                </SettingsActions>
-            </Form>
-        </div>
+                    <Form.Item label="公开页面默认视图" name="defaultView">
+                        <Radio.Group optionType="button" options={[
+                            {value: 'grid', label: '网格视图'},
+                            {value: 'list', label: '列表视图'},
+                        ]}/>
+                    </Form.Item>
+                </div>
+            </SettingsSection>
+            <SettingsSection title="自定义代码" description="代码将在公开页面加载，保存后刷新公开页面即可查看效果。">
+                <div className="grid gap-x-6 lg:grid-cols-2">
+                    {(['customCSS', 'customJS'] as const).map(name => (
+                        <Form.Item key={name} label={name === 'customCSS' ? 'CSS 样式' : 'JavaScript 脚本'} name={name}>
+                            <Input.TextArea rows={6} spellCheck={false} style={{fontFamily: 'monospace'}}
+                                            placeholder={name === 'customCSS' ? 'body { background: #f6f7f9; }' : "console.log('Hello World');"}/>
+                        </Form.Item>
+                    ))}
+                </div>
+            </SettingsSection>
+            <SettingsActions>
+                <Button type="primary" htmlType="submit" loading={save.isPending} disabled={uploading}>保存配置</Button>
+                <Button onClick={reset} disabled={uploading || save.isPending}>撤销更改</Button>
+            </SettingsActions>
+        </Form>
     );
-};
-
-export default SystemConfigComponent;
+}

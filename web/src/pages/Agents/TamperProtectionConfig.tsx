@@ -90,7 +90,7 @@ const TamperProtectionConfig: React.FC<TamperProtectionConfigProps> = ({agentId}
                     <Spin/>
                 </div>
             ) : (
-                <Space orientation="vertical" style={{width: '100%'}} size="large" className="mt-4">
+                <Space orientation="vertical" style={{width: '100%', marginTop: 16}} size="large">
                 <Alert
                     title="防篡改保护通过设置目录的不可变属性来防止文件被修改、删除或重命名。配置更新后将实时同步到探针。"
                     type="info"
@@ -120,7 +120,7 @@ const TamperProtectionConfig: React.FC<TamperProtectionConfigProps> = ({agentId}
 
                 <div>
                     <div className="mb-2 text-sm font-medium">受保护的目录列表</div>
-                    <Space.Compact style={{width: '100%'}} className="mb-3">
+                    <Space.Compact style={{width: '100%', marginBottom: 12}}>
                         <Input
                             placeholder="输入要保护的目录路径，如 /etc/nginx"
                             value={newPath}

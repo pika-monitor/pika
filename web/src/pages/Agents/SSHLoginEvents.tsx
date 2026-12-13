@@ -160,8 +160,8 @@ const SSHLoginEvents: React.FC<SSHLoginEventsProps> = ({agentId}) => {
 
     return (
         <div className="space-y-4">
-            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
-                <h3 className="text-lg font-medium">登录事件</h3>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="m-0 text-lg font-medium">登录事件</h3>
                 <Tooltip title="删除所有事件">
                     <Button onClick={handleDeleteAllEvents} danger>
                         删除所有事件
@@ -170,6 +170,7 @@ const SSHLoginEvents: React.FC<SSHLoginEventsProps> = ({agentId}) => {
             </div>
 
             <Table<SSHLoginEvent>
+                size="small"
                 columns={columns}
                 dataSource={eventsPaging?.items || []}
                 loading={isLoading || isFetching}

@@ -128,7 +128,7 @@ const ThemeSettings = () => {
                     <Alert
                         type="warning"
                         showIcon
-                        title="只安装你信任的主题：第三方主题会在 Pika 同一域名下执行 JavaScript，安装前请确认来源可信。"
+                        title="主题可在 Pika 域名下执行 JavaScript，请仅安装来源可信的主题。"
                     />
                 </div>
                 <div className="shrink-0">
@@ -165,15 +165,15 @@ const ThemeSettings = () => {
                     <Empty description="暂无可用主题" image={Empty.PRESENTED_IMAGE_SIMPLE}/>
                 </div>
             ) : (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                     {themes.map((theme) => (
                         <div key={theme.id} className="min-w-0">
                             <Card
-                                hoverable
                                 cover={<ThemePreview theme={theme}/>}
                                 actions={renderThemeActions(theme)}
                                 styles={{
-                                    root: {height: '100%', overflow: 'hidden'},
+                                    root: {height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden',
+                                        borderColor: theme.active ? '#2563eb' : undefined},
                                     body: {padding: 16},
                                     actions: {marginTop: 'auto'},
                                     cover: {overflow: 'hidden'},

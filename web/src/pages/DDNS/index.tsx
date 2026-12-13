@@ -1,6 +1,7 @@
-import {useEffect, useState} from 'react';
-import {useSearchParams} from 'react-router-dom';
-import {App, Button, Divider, Dropdown, Input, Space, Tag, Tooltip} from 'antd';
+import {useState} from 'react';
+import {useListParams} from '@/lib/useListParams';
+import {EnabledStatus, ListSearch, ListTools} from '@/components/ListTools';
+import {App, Button, Dropdown, Space, Tag, Tooltip} from 'antd';
 import type {ColumnsType} from 'antd/es/table';
 import type {MenuProps} from 'antd';
 import {PageHeader} from '@/components/PageHeader';
@@ -18,8 +19,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query';
 const DDNSPage = () => {
     const {message, modal} = App.useApp();
     const queryClient = useQueryClient();
-    const [searchParams, setSearchParams] = useSearchParams();
-    const [searchValue, setSearchValue] = useState('');
+    const {pageIndex, pageSize, filter: keyword, setFilter, handleTableChange} = useListParams('keyword');
     const [modalOpen, setModalOpen] = useState(false);
     const [recordsDrawerOpen, setRecordsDrawerOpen] = useState(false);
     const [providerModalOpen, setProviderModalOpen] = useState(false);
@@ -32,13 +32,9 @@ const DDNSPage = () => {
         huaweicloud: '华为云',
     };
 
-    const pageIndex = Number(searchParams.get('pageIndex')) || 1;
-    const pageSize = Number(searchParams.get('pageSize')) || 10;
-    const keyword = searchParams.get('keyword') ?? '';
-
     const {
         data: ddnsPaging,
-        isLoading,
+        isError,
         isFetching,
         refetch,
     } = useQuery({
@@ -48,33 +44,6 @@ const DDNSPage = () => {
             return response.data;
         },
     });
-
-    useEffect(() => {
-        setSearchValue(keyword);
-    }, [keyword]);
-
-    // 处理表格变化
-    const handleTableChange = (newPagination: any) => {
-        const nextParams = new URLSearchParams(searchParams);
-        nextParams.set('pageIndex', String(newPagination.current || 1));
-        nextParams.set('pageSize', String(newPagination.pageSize || pageSize));
-        setSearchParams(nextParams);
-    };
-
-    // 处理搜索
-    const handleSearch = (value: string) => {
-        const trimmedValue = value.trim();
-        setSearchValue(trimmedValue);
-        const nextParams = new URLSearchParams(searchParams);
-        if (trimmedValue) {
-            nextParams.set('keyword', trimmedValue);
-        } else {
-            nextParams.delete('keyword');
-        }
-        nextParams.set('pageIndex', '1');
-        nextParams.set('pageSize', String(pageSize));
-        setSearchParams(nextParams);
-    };
 
     const handleCreate = () => {
         setSelectedConfig(null);
@@ -136,11 +105,11 @@ const DDNSPage = () => {
         {
             title: '配置名称',
             dataIndex: 'name',
-            width: 220,
+            width: 170,
             render: (_, record) => (
                 <div className="flex items-center gap-2">
-                    <Globe className="h-4 w-4 text-blue-500"/>
-                    <span className="font-medium text-gray-900 dark:text-white">{record.name}</span>
+                    <Globe className="size-4 shrink-0 text-blue-500"/>
+                    <span className="truncate font-semibold" title={record.name}>{record.name}</span>
                 </div>
             ),
         },
@@ -149,39 +118,35 @@ const DDNSPage = () => {
             dataIndex: 'provider',
             width: 120,
             render: (provider: string) => (
-                <Tag color="blue">{providerNames[provider] || provider}</Tag>
+                providerNames[provider] || provider
             ),
         },
         {
             title: '域名',
             key: 'domains',
-            width: 250,
+            width: 260,
             render: (_, record) => {
-                const allDomains = [
-                    ...((record.domainsIpv4 as string[] || []).map(d => ({domain: d, type: 'IPv4'}))),
-                    ...((record.domainsIpv6 as string[] || []).map(d => ({domain: d, type: 'IPv6'})))
+                const domains = [
+                    ...[record.domainsIpv4 || []].flat().map(domain => `IPv4 · ${domain}`),
+                    ...[record.domainsIpv6 || []].flat().map(domain => `IPv6 · ${domain}`),
                 ];
+                if (!domains.length) return '—';
                 return (
-                    <div className="flex flex-wrap gap-1">
-                        {allDomains.slice(0, 2).map((item, index) => (
-                            <Tag key={index} color={item.type === 'IPv4' ? 'blue' : 'cyan'}>
-                                {item.domain}
-                            </Tag>
-                        ))}
-                        {allDomains.length > 2 && (
-                            <Tooltip
-                                title={allDomains.slice(2).map(item => `${item.domain} (${item.type})`).join(', ')}>
-                                <Tag>+{allDomains.length - 2}</Tag>
-                            </Tooltip>
-                        )}
-                    </div>
+                    <Tooltip title={domains.map((domain, index) => <div key={index}>{domain}</div>)}>
+                        <div className="flex items-center gap-2">
+                            <div className="min-w-0 font-mono text-xs leading-5">
+                                {domains.slice(0, 2).map((domain, index) => <div className="truncate" key={index}>{domain}</div>)}
+                            </div>
+                            {domains.length > 2 && <span className="shrink-0">+{domains.length - 2}</span>}
+                        </div>
+                    </Tooltip>
                 );
             },
         },
         {
             title: 'IP 配置',
             key: 'ipConfig',
-            width: 150,
+            width: 136,
             render: (_, record) => (
                 <Space size={4}>
                     {record.enableIpv4 && <Tag color="green">IPv4</Tag>}
@@ -192,12 +157,8 @@ const DDNSPage = () => {
         {
             title: '状态',
             dataIndex: 'enabled',
-            width: 80,
-            render: (enabled: boolean) => (
-                <Tag color={enabled ? 'green' : 'red'}>
-                    {enabled ? '启用' : '禁用'}
-                </Tag>
-            ),
+            width: 100,
+            render: enabled => <EnabledStatus enabled={enabled}/>,
         },
         {
             title: '更新时间',
@@ -209,8 +170,8 @@ const DDNSPage = () => {
         {
             title: '操作',
             key: 'action',
-            width: 150,
-            fixed: 'right',
+            width: 104,
+            fixed: 'end',
             render: (_, record) => {
                 const menuItems: MenuProps['items'] = [
                     {
@@ -256,7 +217,9 @@ const DDNSPage = () => {
                         </Button>
                         <Dropdown menu={{items: menuItems}} trigger={['click']} placement="bottomRight">
                             <Button
-                                type="link"
+                                type="text"
+                                size="small"
+                                aria-label="更多操作"
                                 icon={<MoreVertical size={14}/>}
                                 style={{padding: 0}}
                             />
@@ -270,25 +233,11 @@ const DDNSPage = () => {
     return (
         <div className="space-y-4">
             <PageHeader
-                title="DDNS 配置管理"
-                extra={(
-                    <Input.Search
-                        placeholder="按配置名称搜索"
-                        allowClear
-                        value={searchValue}
-                        onChange={(event) => {
-                            const nextValue = event.target.value;
-                            setSearchValue(nextValue);
-                            if (!nextValue) handleSearch('');
-                        }}
-                        onSearch={handleSearch}
-                        style={{width: 240}}
-                    />
-                )}
+                title="DDNS 配置"
                 actions={[
                     {
                         key: 'provider',
-                        label: 'DNS Provider',
+                        label: 'DNS 服务商',
                         icon: <Settings size={16}/>,
                         onClick: () => setProviderModalOpen(true),
                     },
@@ -309,20 +258,24 @@ const DDNSPage = () => {
                 ]}
             />
 
+            <ListTools total={ddnsPaging?.total} error={isError}>
+                <ListSearch value={keyword} placeholder="按配置名称搜索" onSearch={setFilter}/>
+            </ListTools>
             <AdminDataTable<DDNSConfig>
-                    columns={columns}
-                    dataSource={ddnsPaging?.items || []}
-                    loading={isLoading || isFetching}
-                    rowKey="id"
-                    scroll={{x: 1150}}
-                    tableLayout="fixed"
-                    pagination={{
-                        current: pageIndex,
-                        pageSize,
-                        total: ddnsPaging?.total || 0,
-                        showSizeChanger: true,
-                    }}
-                    onChange={handleTableChange}
+                locale={{emptyText: isError ? '无法加载数据' : keyword ? '没有匹配的配置' : '暂无配置'}}
+                columns={columns}
+                dataSource={ddnsPaging?.items || []}
+                loading={isFetching}
+                rowKey="id"
+                scroll={{x: 1070}}
+                tableLayout="fixed"
+                pagination={{
+                    current: pageIndex,
+                    pageSize,
+                    total: ddnsPaging?.total || 0,
+                    showSizeChanger: true,
+                }}
+                onChange={handleTableChange}
             />
 
             <DDNSModal

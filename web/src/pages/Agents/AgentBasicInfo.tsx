@@ -1,206 +1,140 @@
-import {Descriptions, Space, Spin, Tag} from 'antd';
-import {Clock} from 'lucide-react';
-import {useQuery} from '@tanstack/react-query';
+import type {ReactNode} from 'react';
+import {Alert, Button, Progress, Spin, Tag, Typography} from 'antd';
+import {RefreshCw} from 'lucide-react';
+import {useQuery, useQueryClient} from '@tanstack/react-query';
 import dayjs from 'dayjs';
-import {getAgentForAdmin, getAgentLatestMetricsForAdmin} from '@/api/agent.ts';
+import {getAgentLatestMetricsForAdmin} from '@/api/agent';
+import {formatBytes, formatDateTime, formatSpeed, formatUptime} from '@/lib/format';
+import type {Agent} from '@/types';
 
-interface AgentBasicInfoProps {
-    agentId: string;
-}
-
-const AgentBasicInfo = ({agentId}: AgentBasicInfoProps) => {
-    const {
-        data: agent,
-        isLoading: agentLoading,
-    } = useQuery({
-        queryKey: ['admin', 'agent', agentId],
-        queryFn: async () => {
-            const response = await getAgentForAdmin(agentId);
-            return response.data;
-        },
-        enabled: !!agentId,
-    });
-
-    const {
-        data: latestMetrics,
-        isLoading: metricsLoading,
-    } = useQuery({
-        queryKey: ['admin', 'agent', agentId, 'metrics', 'latest'],
-        queryFn: async () => {
-            const response = await getAgentLatestMetricsForAdmin(agentId);
-            return response.data;
-        },
-        enabled: !!agentId,
-    });
-
-    if (agentLoading || metricsLoading) {
-        return (
-            <div className="text-center py-12">
-                <Spin/>
-            </div>
-        );
-    }
-
-    if (!agent) {
-        return <div className="text-center py-12 text-gray-500">未找到探针信息</div>;
-    }
-
-    const deviceIpInterfaces = (latestMetrics?.networkInterfaces || [])
-        .map((netInterface) => ({
-            name: netInterface.interface,
-            addrs: Array.from(new Set((netInterface.addrs || []).map((addr) => addr.trim()).filter(Boolean))),
-        }))
-        .filter((netInterface) => netInterface.addrs.length > 0);
-
-    const renderExpireTime = () => {
-        if (!agent.expireTime) {
-            return <span className="text-gray-400">未设置</span>;
-        }
-
-        const expireDate = new Date(agent.expireTime);
-        const now = new Date();
-        const isExpired = expireDate < now;
-        const daysLeft = Math.ceil((expireDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-
-        return (
-            <div className="flex items-center gap-2">
-                <span>{expireDate.toLocaleDateString('zh-CN')}</span>
-                {isExpired ? (
-                    <Tag color="red" variant="filled">已过期</Tag>
-                ) : daysLeft <= 7 ? (
-                    <Tag color="orange" variant="filled">{daysLeft}天后到期</Tag>
-                ) : daysLeft <= 30 ? (
-                    <Tag color="gold" variant="filled">{daysLeft}天后到期</Tag>
-                ) : null}
-            </div>
-        );
-    };
-
+function Field({label, children}: {label: string; children: ReactNode}) {
     return (
-        <div>
-            <Descriptions column={{xs: 1, sm: 2, lg: 3, xl: 4}} bordered>
-                    <Descriptions.Item label="探针名称">{agent.name || '-'}</Descriptions.Item>
-                    <Descriptions.Item label="主机名">{agent.hostname || '-'}</Descriptions.Item>
-                    <Descriptions.Item label="探针ID">
-                        <span className="font-mono text-xs text-gray-600">{agent.id}</span>
-                    </Descriptions.Item>
-
-                    <Descriptions.Item label="操作系统">
-                        <Tag color="blue">{agent.os}</Tag>
-                    </Descriptions.Item>
-                    <Descriptions.Item label="系统架构">
-                        <Tag>{agent.arch}</Tag>
-                    </Descriptions.Item>
-                    <Descriptions.Item label="探针版本">{agent.version || '-'}</Descriptions.Item>
-
-                    <Descriptions.Item label="状态">
-                        {agent.status === 1 ? (
-                            <Tag color="success">在线</Tag>
-                        ) : (
-                            <Tag color="error">离线</Tag>
-                        )}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="可见性">
-                        <Tag color={agent.visibility === 'public' ? 'green' : 'orange'}>
-                            {agent.visibility === 'public' ? '匿名可见' : '登录可见'}
-                        </Tag>
-                    </Descriptions.Item>
-                    <Descriptions.Item label="标签" span={{xs: 1, sm: 2, lg: 3}}>
-                        {agent.tags && agent.tags.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                                {agent.tags.map((tag, index) => (
-                                    <Tag key={index} color="blue" variant="filled">{tag}</Tag>
-                                ))}
-                            </div>
-                        ) : (
-                            <span className="text-gray-400">无标签</span>
-                        )}
-                    </Descriptions.Item>
-
-                    <Descriptions.Item label="到期时间" span={{xs: 1, sm: 2, lg: 3}}>
-                        {renderExpireTime()}
-                    </Descriptions.Item>
-
-                    <Descriptions.Item label="备注" span={{xs: 1, sm: 2, lg: 3}}>
-                        {agent.remark ? (
-                            <span className="text-gray-700">{agent.remark}</span>
-                        ) : (
-                            <span className="text-gray-400">未填写</span>
-                        )}
-                    </Descriptions.Item>
-
-                    <Descriptions.Item label="公网 IPv4">
-                        {agent.ipv4 ? (
-                            <span className="font-mono text-xs">{agent.ipv4}</span>
-                        ) : (
-                            <span className="text-gray-400">未获取</span>
-                        )}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="公网 IPv6">
-                        {agent.ipv6 ? (
-                            <span className="font-mono text-xs">{agent.ipv6}</span>
-                        ) : (
-                            <span className="text-gray-400">未获取</span>
-                        )}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="通信地址">
-                        {agent.ip ? (
-                            <span className="font-mono text-xs">{agent.ip}</span>
-                        ) : (
-                            <span className="text-gray-400">未知</span>
-                        )}
-                    </Descriptions.Item>
-
-                    <Descriptions.Item label="设备 IP 地址" span={{xs: 1, sm: 2, lg: 3}}>
-                        {deviceIpInterfaces.length > 0 ? (
-                            <div className="space-y-3">
-                                {deviceIpInterfaces.map((netInterface) => (
-                                    <div key={netInterface.name}>
-                                        <div className="text-xs text-gray-500 mb-1">
-                                            {netInterface.name}
-                                        </div>
-                                        <div className="flex flex-wrap gap-2">
-                                            {netInterface.addrs.map((addr) => (
-                                                <Tag key={`${netInterface.name}-${addr}`}>
-                                                    {addr}
-                                                </Tag>
-                                            ))}
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        ) : (
-                            <span className="text-gray-400">暂无数据</span>
-                        )}
-                    </Descriptions.Item>
-
-                    <Descriptions.Item label="创建时间">
-                        {agent.createdAt ? (
-                            <Space>
-                                <Clock size={14} className="text-gray-400"/>
-                                <span>{dayjs(agent.createdAt).format('YYYY-MM-DD HH:mm:ss')}</span>
-                            </Space>
-                        ) : '-'}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="更新时间">
-                        {agent.updatedAt ? (
-                            <Space>
-                                <Clock size={14} className="text-gray-400"/>
-                                <span>{dayjs(agent.updatedAt).format('YYYY-MM-DD HH:mm:ss')}</span>
-                            </Space>
-                        ) : '-'}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="最后活跃时间">
-                        {agent.lastSeenAt ? (
-                            <Space>
-                                <Clock size={14} className="text-gray-400"/>
-                                <span>{dayjs(agent.lastSeenAt).format('YYYY-MM-DD HH:mm:ss')}</span>
-                            </Space>
-                        ) : '-'}
-                    </Descriptions.Item>
-                </Descriptions>
+        <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 py-2">
+            <dt className="wrap-anywhere text-[#596273] dark:text-slate-400">{label}</dt>
+            <dd className="m-0 wrap-anywhere">{children}</dd>
         </div>
     );
-};
+}
 
-export default AgentBasicInfo;
+function Address({value}: {value?: string}) {
+    return value ? (
+        <Typography.Text copyable={{text: value}} style={{fontFamily: 'monospace', overflowWrap: 'anywhere'}}>
+            {value}
+        </Typography.Text>
+    ) : <>未获取</>;
+}
+
+function Usage({label, percent, detail}: {label: string; percent?: number; detail?: string}) {
+    return (
+        <div className="min-w-0 p-4">
+            <div className="text-sm text-[#596273] dark:text-slate-400">{label}</div>
+            <div className="mt-1 text-xl font-semibold">{percent == null ? '—' : `${percent.toFixed(1)}%`}</div>
+            {percent != null && <Progress size="small" percent={percent} showInfo={false} strokeColor="#2563eb"/>}
+            <div className="mt-1 text-xs text-[#596273] dark:text-slate-400">{detail || '暂无数据'}</div>
+        </div>
+    );
+}
+
+function Expiration({time}: {time?: number}) {
+    if (!time) return <>未设置</>;
+    const remaining = time - Date.now();
+    const days = Math.ceil(remaining / 86400000);
+    return (
+        <div className="flex flex-wrap items-center gap-2">
+            {dayjs(time).format('YYYY-MM-DD')}
+            {days <= 30 && <Tag color={days <= 0 ? 'red' : days <= 7 ? 'orange' : 'gold'}>
+                {days <= 0 ? '已过期' : `${days} 天后到期`}
+            </Tag>}
+        </div>
+    );
+}
+
+export default function AgentBasicInfo({agent}: {agent: Agent}) {
+    const client = useQueryClient();
+    const {data, isLoading, isFetching, isError, refetch} = useQuery({
+        queryKey: ['admin', 'agent', agent.id, 'metrics', 'latest'],
+        queryFn: async () => {
+            try {
+                return (await getAgentLatestMetricsForAdmin(agent.id)).data;
+            } catch (error) {
+                if ((error as {response?: {status: number}}).response?.status === 404) return null;
+                throw error;
+            }
+        },
+    });
+    const interfaces = (data?.networkInterfaces ?? []).map(item => ({
+        name: item.interface,
+        addresses: [...new Set((item.addrs ?? []).map(addr => addr.trim()).filter(Boolean))],
+    })).filter(item => item.addresses.length);
+    const {cpu, memory, disk, network, host} = data ?? {};
+    const sectionTitle = 'm-0 text-base font-semibold';
+    const panel = 'min-w-0 rounded-lg border border-[#e7e9ee] p-4 sm:p-5 dark:border-[#272b33]';
+
+    return (
+        <div className="space-y-5 tabular-nums">
+            <section>
+                <div className="mb-3 flex flex-wrap items-center gap-3">
+                    <h2 className={sectionTitle}>资源概览</h2>
+                    {!!data?.timestamp && <span className="text-xs text-[#596273] dark:text-slate-400">
+                        最近接收 {formatDateTime(data.timestamp)}
+                    </span>}
+                    <div className="ml-auto">
+                        <Button size="small" icon={<RefreshCw size={14}/>} loading={isFetching} onClick={() => {
+                            refetch();
+                            client.invalidateQueries({queryKey: ['admin', 'agents', 'detail', agent.id]});
+                        }}>刷新</Button>
+                    </div>
+                </div>
+                {isError && <Alert type="warning" showIcon title="指标刷新失败，请稍后重试"/>}
+                {isLoading ? <div className="grid place-items-center py-10"><Spin/></div> : data ? (
+                    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[#e7e9ee] bg-[#e7e9ee] lg:grid-cols-4 dark:border-[#272b33] dark:bg-[#272b33] [&>div]:bg-white dark:[&>div]:bg-[#171a21]">
+                        <Usage label="CPU 使用率" percent={cpu?.usagePercent}
+                               detail={cpu?.logicalCores ? `${cpu.logicalCores} 个逻辑核心` : cpu?.modelName}/>
+                        <Usage label="内存使用率" percent={memory?.usagePercent}
+                               detail={memory && `${formatBytes(memory.used, 1)} / ${formatBytes(memory.total, 1)}`}/>
+                        <Usage label="磁盘平均使用率" percent={disk?.usagePercent}
+                               detail={disk && `${formatBytes(disk.used, 1)} / ${formatBytes(disk.total, 1)}`}/>
+                        <div className="min-w-0 p-4">
+                            <div className="text-[#596273] dark:text-slate-400">网络速率</div>
+                            <div className="mt-2 flex flex-wrap justify-between gap-1">接收 <strong>{network ? formatSpeed(network.totalBytesRecvRate) : '—'}</strong></div>
+                            <div className="mt-2 flex flex-wrap justify-between gap-1">发送 <strong>{network ? formatSpeed(network.totalBytesSentRate) : '—'}</strong></div>
+                        </div>
+                    </div>
+                ) : !isError && <Alert type="info" showIcon title="暂无可用的指标数据"/>}
+            </section>
+            <div className="grid items-start gap-5 lg:grid-cols-2">
+                <section className={panel}>
+                    <h2 className={sectionTitle}>主机信息</h2>
+                    <dl className="mt-3 mb-0">
+                        <Field label="主机名">{agent.hostname || '—'}</Field>
+                        <Field label="探针 ID"><Address value={agent.id}/></Field>
+                        <Field label="处理器">{cpu?.modelName || '—'}</Field>
+                        <Field label="运行时间">{formatUptime(host?.uptime)}</Field>
+                        <Field label="到期时间"><Expiration time={agent.expireTime}/></Field>
+                        <Field label="创建时间">{formatDateTime(agent.createdAt)}</Field>
+                        <Field label="更新时间">{formatDateTime(agent.updatedAt)}</Field>
+                        <Field label="备注"><span className="whitespace-pre-wrap">{agent.remark || '未填写'}</span></Field>
+                    </dl>
+                </section>
+                <section className={panel}>
+                    <h2 className={sectionTitle}>网络地址</h2>
+                    <dl className="mt-3 mb-0">
+                        <Field label="通信地址"><Address value={agent.ip}/></Field>
+                        <Field label="公网 IPv4"><Address value={agent.ipv4}/></Field>
+                        <Field label="公网 IPv6"><Address value={agent.ipv6}/></Field>
+                    </dl>
+                    <h3 className="mt-4 mb-2 border-t border-[#e7e9ee] pt-4 text-sm font-semibold dark:border-[#272b33]">网卡地址</h3>
+                    {interfaces.length ? (
+                        <dl className="m-0">
+                            {interfaces.map(item => (
+                                <Field key={item.name} label={item.name}>
+                                    {item.addresses.map(address => <div key={address}><Address value={address}/></div>)}
+                                </Field>
+                            ))}
+                        </dl>
+                    ) : <span className="text-sm text-slate-500">{isLoading ? '加载中…' : '暂无网卡地址'}</span>}
+                </section>
+            </div>
+        </div>
+    );
+}

@@ -1,254 +1,109 @@
-import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { App, Button, ConfigProvider, Form, Input, theme } from 'antd';
-import { GithubOutlined, GlobalOutlined, LockOutlined, UserOutlined } from '@ant-design/icons';
-import { Moon, Sun } from 'lucide-react';
-import { getAuthConfig, getGitHubAuthURL, getOIDCAuthURL, login } from '@/api/auth.ts';
+import {useState} from 'react';
+import {useNavigate} from 'react-router-dom';
+import {useQuery} from '@tanstack/react-query';
+import {App, Button, Divider, Form, Input, Spin} from 'antd';
+import {GithubOutlined} from '@ant-design/icons';
+import {Globe, LockKeyhole, UserRound} from 'lucide-react';
+import {getAuthConfig, getGitHubAuthURL, getOIDCAuthURL, login} from '@/api/auth';
 import {useRuntimeConfig} from '@/api/runtime';
-import type { LoginRequest } from '@/types';
-import { useColorMode } from '@/shared/contexts/ColorModeContext';
-import { flushSync } from 'react-dom';
+import {ThemeToggle} from '@/components/ThemeToggle';
+import {saveSession} from '@/lib/session';
+import type {LoginRequest} from '@/types';
 
-const Login = () => {
+const providers = [
+    {name: 'GitHub', enabled: 'githubEnabled', getUrl: getGitHubAuthURL, icon: <GithubOutlined/>},
+    {name: 'OIDC', enabled: 'oidcEnabled', getUrl: getOIDCAuthURL, icon: <Globe size={17}/>},
+] as const;
+type Provider = typeof providers[number];
+
+export default function Login() {
     const {data: runtime} = useRuntimeConfig();
-    const [loading, setLoading] = useState(false);
-    const [oidcEnabled, setOidcEnabled] = useState(false);
-    const [githubEnabled, setGithubEnabled] = useState(false);
-    const [passwordEnabled, setPasswordEnabled] = useState(true);
-    const [oidcLoading, setOidcLoading] = useState(false);
-    const [githubLoading, setGithubLoading] = useState(false);
+    const {data: config, isPending, refetch, isFetching} = useQuery({
+        queryKey: ['auth', 'config'],
+        queryFn: async () => (await getAuthConfig()).data,
+    });
+    const [pending, setPending] = useState<'password' | Provider['name'] | null>(null);
     const navigate = useNavigate();
-    const { message: messageApi } = App.useApp();
-    const { resolvedColorMode: appliedTheme, setColorMode: setTheme } = useColorMode();
-    const themeButtonRef = useRef<HTMLButtonElement>(null);
-
-    useEffect(() => {
-        fetchAuthConfig();
-    }, []);
-
-    const fetchAuthConfig = async () => {
-        try {
-            const response = await getAuthConfig();
-            setOidcEnabled(response.data.oidcEnabled);
-            setGithubEnabled(response.data.githubEnabled);
-            setPasswordEnabled(response.data.passwordEnabled);
-        } catch (error) {
-            console.error('获取认证配置失败:', error);
-        }
-    };
+    const {message} = App.useApp();
+    const enabled = providers.filter(provider => config?.[provider.enabled]);
 
     const onFinish = async (values: LoginRequest) => {
-        setLoading(true);
+        if (pending) return;
+        setPending('password');
         try {
-            const response = await login(values);
-            const { token, user } = response.data;
-            localStorage.setItem('token', token);
-            localStorage.setItem('userInfo', JSON.stringify(user));
-            messageApi.success('欢迎回来');
-            navigate('/admin/agents');
-        } catch (error: any) {
-            messageApi.error(error.response?.data?.message || '账号或密码错误');
-        } finally {
-            setLoading(false);
+            saveSession((await login(values)).data);
+            message.success('欢迎回来');
+            navigate('/admin/agents', {replace: true});
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : '登录失败，请稍后重试');
+            setPending(null);
         }
     };
 
-    const handleOIDCLogin = async () => {
-        setOidcLoading(true);
+    const redirect = async (provider: Provider) => {
+        if (pending) return;
+        setPending(provider.name);
         try {
-            const response = await getOIDCAuthURL();
-            window.location.href = response.data.authUrl;
-        } catch (error: any) {
-            messageApi.error('OIDC 跳转失败');
-            setOidcLoading(false);
+            const {data} = await provider.getUrl();
+            window.location.assign(data.authUrl);
+        } catch {
+            message.error(`${provider.name} 跳转失败`);
+            setPending(null);
         }
-    };
-
-    const handleGitHubLogin = async () => {
-        setGithubLoading(true);
-        try {
-            const response = await getGitHubAuthURL();
-            window.location.href = response.data.authUrl;
-        } catch (error: any) {
-            messageApi.error('GitHub 跳转失败');
-            setGithubLoading(false);
-        }
-    };
-
-    // 切换主题的函数，带动画效果
-    const toggleTheme = async () => {
-        const newTheme = appliedTheme === 'dark' ? 'light' : 'dark';
-
-        if (
-            !themeButtonRef.current ||
-            !document.startViewTransition ||
-            window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        ) {
-            setTheme(newTheme);
-            return;
-        }
-
-        await document.startViewTransition(() => {
-            flushSync(() => {
-                setTheme(newTheme);
-            });
-        }).ready;
-
-        const {top, left, width, height} = themeButtonRef.current.getBoundingClientRect();
-        const x = left + width / 2;
-        const y = top + height / 2;
-        const right = window.innerWidth - left;
-        const bottom = window.innerHeight - top;
-        const maxRadius = Math.hypot(
-            Math.max(left, right),
-            Math.max(top, bottom),
-        );
-
-        document.documentElement.animate(
-            {
-                clipPath: [
-                    `circle(0px at ${x}px ${y}px)`,
-                    `circle(${maxRadius}px at ${x}px ${y}px)`,
-                ],
-            },
-            {
-                duration: 500,
-                easing: 'ease-in-out',
-                pseudoElement: '::view-transition-new(root)',
-            }
-        );
     };
 
     return (
-        <ConfigProvider
-            theme={{
-                algorithm: appliedTheme === 'dark' ? theme.darkAlgorithm : theme.defaultAlgorithm,
-            }}
-        >
-            {/* 背景：浅色模式柔和灰色，暗黑模式深黑色 */}
-            <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-zinc-950 px-4 transition-colors duration-300">
+        <div className="relative grid min-h-dvh place-items-center bg-[#f6f7f9] px-4 py-20 dark:bg-[#0f1115]">
+            <div className="absolute right-4 top-4"><ThemeToggle/></div>
+            <main className="w-full max-w-[400px] rounded-xl border border-[#e7e9ee] bg-white p-6 sm:p-9 dark:border-[#272b33] dark:bg-[#171a21]">
+                <header className="mb-7 text-center">
+                    <img className="mx-auto mb-4 size-12 object-contain" src="/api/logo" alt=""
+                         onError={event => { event.currentTarget.hidden = true; }}/>
+                    <h1 className="m-0 text-2xl font-bold tracking-tight wrap-anywhere">
+                        {runtime?.system.nameZh || runtime?.system.nameEn || '皮卡监控'}
+                    </h1>
+                    <p className="mt-2 mb-0 text-sm text-[#596273] dark:text-slate-400">登录管理后台</p>
+                </header>
 
-                {/* 主题切换按钮 - 右上角 */}
-                <button
-                    ref={themeButtonRef}
-                    type="button"
-                    onClick={toggleTheme}
-                    className="fixed top-6 right-6 inline-flex h-10 w-10 items-center justify-center rounded-lg bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-all z-50 border border-slate-200 dark:border-zinc-700"
-                    title={appliedTheme === 'dark' ? "切换到浅色模式" : "切换到暗黑模式"}
-                >
-                    {appliedTheme === 'dark' ? (
-                        <Sun className="h-5 w-5" strokeWidth={2.5}/>
-                    ) : (
-                        <Moon className="h-5 w-5" strokeWidth={2.5}/>
-                    )}
-                </button>
-
-                {/* 卡片：浅色模式纯白，暗黑模式深灰色以提供对比 */}
-                <div className="w-full max-w-[400px] bg-white dark:bg-zinc-900 p-8 sm:p-10 rounded-lg border border-slate-200 dark:border-zinc-800 transition-colors duration-300">
-
-                    {/* 头部：品牌名称 */}
-                    <div className="mb-10 text-center">
-                        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
-                            {runtime?.system.nameZh || '皮卡监控'}
-                        </h1>
+                {isPending ? (
+                    <div role="status" className="flex justify-center gap-2"><Spin/>正在加载登录方式…</div>
+                ) : !config || (!config.passwordEnabled && !enabled.length) ? (
+                    <div role="alert" className="space-y-4 text-center">
+                        <div>{config ? '暂无可用的登录方式，请联系管理员' : '无法加载登录方式'}</div>
+                        <Button loading={isFetching} onClick={() => refetch()}>重新加载</Button>
                     </div>
+                ) : null}
 
-                    {passwordEnabled && (
-                        <Form
-                            name="login"
-                            layout="vertical"
-                            onFinish={onFinish}
-                            autoComplete="off"
-                            requiredMark={false}
-                        >
-                            <Form.Item
-                                name="username"
-                                rules={[{ required: true, message: '请输入用户名' }]}
-                                className="mb-4"
-                            >
-                                <Input
-                                    prefix={<UserOutlined className="text-slate-400 dark:text-zinc-500 mr-1" />}
-                                    placeholder="用户名"
-                                    className="px-4 py-2.5"
-                                    size="large"
-                                />
-                            </Form.Item>
-
-                            <Form.Item
-                                name="password"
-                                rules={[{ required: true, message: '请输入密码' }]}
-                                className="mb-6"
-                            >
-                                <Input.Password
-                                    prefix={<LockOutlined className="text-slate-400 dark:text-zinc-500 mr-1" />}
-                                    placeholder="密码"
-                                    className="px-4 py-2.5"
-                                    size="large"
-                                />
-                            </Form.Item>
-
-                            <Form.Item className="mb-0">
-                                <Button
-                                    type="primary"
-                                    htmlType="submit"
-                                    loading={loading}
-                                    block
-                                    size="large"
-                                    className="h-11 font-medium"
-                                >
-                                    登 录
+                {config?.passwordEnabled && (
+                    <Form<LoginRequest> name="login" layout="vertical" requiredMark={false} onFinish={onFinish}>
+                        <Form.Item name="username" label="用户名" rules={[{required: true, message: '请输入用户名'}]}
+                                   style={{marginBottom: 16}}>
+                            <Input size="large" autoComplete="username" prefix={<UserRound size={16}/>}/>
+                        </Form.Item>
+                        <Form.Item name="password" label="密码" rules={[{required: true, message: '请输入密码'}]}>
+                            <Input.Password size="large" autoComplete="current-password" prefix={<LockKeyhole size={16}/>}/>
+                        </Form.Item>
+                        <Button type="primary" htmlType="submit" block size="large"
+                                loading={pending === 'password'} disabled={!!pending && pending !== 'password'}>
+                            登录
+                        </Button>
+                    </Form>
+                )}
+                {enabled.length > 0 && (
+                    <>
+                        {config?.passwordEnabled && <Divider plain>其他登录方式</Divider>}
+                        <div className="grid auto-cols-fr grid-flow-col gap-3">
+                            {enabled.map(provider => (
+                                <Button key={provider.name} block size="large" icon={provider.icon}
+                                        loading={pending === provider.name} disabled={!!pending && pending !== provider.name}
+                                        onClick={() => redirect(provider)}>
+                                    {provider.name}
                                 </Button>
-                            </Form.Item>
-                        </Form>
-                    )}
-
-                    {/* 第三方登录区域 */}
-                    {(oidcEnabled || githubEnabled) && (
-                        <div className="mt-8">
-                            <div className="relative">
-                                <div className="absolute inset-0 flex items-center">
-                                    <span className="w-full border-t border-slate-200 dark:border-zinc-800" />
-                                </div>
-                                <div className="relative flex justify-center text-xs uppercase">
-                                    <span className="bg-white dark:bg-zinc-900 px-2 text-slate-400 dark:text-zinc-500">
-                                        {passwordEnabled ? 'OR' : '使用第三方登录'}
-                                    </span>
-                                </div>
-                            </div>
-
-                            {/* 使用 Grid 布局让按钮并排 */}
-                            <div className="mt-6 grid grid-cols-2 gap-3">
-                                {githubEnabled && (
-                                    <Button
-                                        block
-                                        loading={githubLoading}
-                                        icon={<GithubOutlined />}
-                                        onClick={handleGitHubLogin}
-                                        size="large"
-                                        className={`h-10 font-medium ${!oidcEnabled ? 'col-span-2' : ''}`}
-                                    >
-                                        GitHub
-                                    </Button>
-                                )}
-                                {oidcEnabled && (
-                                    <Button
-                                        block
-                                        loading={oidcLoading}
-                                        icon={<GlobalOutlined />}
-                                        onClick={handleOIDCLogin}
-                                        size="large"
-                                        className={`h-10 font-medium ${!githubEnabled ? 'col-span-2' : ''}`}
-                                    >
-                                        OIDC
-                                    </Button>
-                                )}
-                            </div>
+                            ))}
                         </div>
-                    )}
-                </div>
-            </div>
-        </ConfigProvider>
+                    </>
+                )}
+            </main>
+        </div>
     );
-};
-
-export default Login;
+}

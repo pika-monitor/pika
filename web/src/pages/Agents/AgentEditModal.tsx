@@ -65,10 +65,6 @@ const AgentEditModal = ({open, agentId, existingTags, onCancel, onSuccess}: Agen
         onSuccess: () => {
             messageApi.success('探针信息更新成功');
             queryClient.invalidateQueries({queryKey: ['admin', 'agents']});
-            queryClient.invalidateQueries({queryKey: ['admin', 'agents', 'tags']});
-            if (agentId) {
-                queryClient.invalidateQueries({queryKey: ['admin', 'agents', 'detail', agentId]});
-            }
             onSuccess();
         },
     });

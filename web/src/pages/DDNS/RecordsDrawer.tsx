@@ -1,5 +1,5 @@
-import {useState, useEffect} from 'react';
-import {App, Drawer, Table, Tag, Empty} from 'antd';
+import {useQuery} from '@tanstack/react-query';
+import {Alert, Button, Drawer, Table, Tag} from 'antd';
 import type {ColumnType} from 'antd/es/table';
 import dayjs from 'dayjs';
 import {getDDNSRecords} from '@/api/ddns.ts';
@@ -13,27 +13,11 @@ interface RecordsDrawerProps {
 }
 
 const RecordsDrawer = ({open, config, onClose}: RecordsDrawerProps) => {
-    const {message: messageApi} = App.useApp();
-    const [loading, setLoading] = useState(false);
-    const [records, setRecords] = useState<DDNSRecord[]>([]);
-
-    useEffect(() => {
-        if (open && config) {
-            loadRecords();
-        }
-    }, [open, config]);
-
-    const loadRecords = async () => {
-        setLoading(true);
-        try {
-            const response = await getDDNSRecords(config.id);
-            setRecords(response.data.items || []);
-        } catch (error) {
-            messageApi.error('加载更新记录失败');
-        } finally {
-            setLoading(false);
-        }
-    };
+    const {data: records = [], isFetching, isError, refetch} = useQuery({
+        queryKey: ['admin', 'ddns', 'records', config.id],
+        queryFn: async () => (await getDDNSRecords(config.id)).data.items || [],
+        enabled: open,
+    });
 
     const columns: ColumnType<DDNSRecord>[] = [
         {
@@ -119,11 +103,11 @@ const RecordsDrawer = ({open, config, onClose}: RecordsDrawerProps) => {
             title={`DDNS 更新记录 - ${config.name}`}
             open={open}
             onClose={onClose}
-            width={1200}
+            size="min(1200px, 100vw)"
             destroyOnHidden={true}
         >
             <div className="mb-4 rounded-lg bg-gray-50 dark:bg-gray-800 p-4">
-                <div className="grid grid-cols-2 gap-4 text-sm">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 text-sm">
                     <div>
                         <span className="text-gray-500 dark:text-gray-400">配置名称：</span>
                         <span className="font-medium dark:text-white">{config.name}</span>
@@ -145,14 +129,16 @@ const RecordsDrawer = ({open, config, onClose}: RecordsDrawerProps) => {
                 </div>
             </div>
 
-            {records.length === 0 ? (
-                <Empty description="暂无更新记录" image={Empty.PRESENTED_IMAGE_SIMPLE}/>
+            {isError ? (
+                <Alert type="error" showIcon title="更新记录加载失败" action={<Button onClick={() => refetch()}>重试</Button>}/>
             ) : (
                 <Table
                     columns={columns}
                     dataSource={records}
                     rowKey="id"
-                    loading={loading}
+                    size="small"
+                    locale={{emptyText: '暂无更新记录'}}
+                    loading={isFetching}
                     pagination={{
                         pageSize: 10,
                         showTotal: (total) => `共 ${total} 条记录`,

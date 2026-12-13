@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {Alert, App, Button, Space, Spin} from 'antd';
 import {RefreshCw, Shield} from 'lucide-react';
 import {useQuery} from '@tanstack/react-query';
-import {getAgentForAdmin, getAuditResult, sendAuditCommand, type VPSAuditResult} from '@/api/agent.ts';
+import {getAuditResult, sendAuditCommand, type VPSAuditResult} from '@/api/agent.ts';
 import {getErrorMessage} from '@/lib/utils';
 import AuditResultView from './AuditResultView';
 
@@ -13,16 +13,6 @@ interface AgentAuditProps {
 const AgentAudit = ({agentId}: AgentAuditProps) => {
     const {message: messageApi} = App.useApp();
     const [auditing, setAuditing] = useState(false);
-
-    // 获取探针信息
-    const {data: agent} = useQuery({
-        queryKey: ['admin', 'agent', agentId],
-        queryFn: async () => {
-            const response = await getAgentForAdmin(agentId);
-            return response.data;
-        },
-        enabled: !!agentId,
-    });
 
     // 获取审计结果
     const {
@@ -40,14 +30,6 @@ const AgentAudit = ({agentId}: AgentAuditProps) => {
     });
 
     const handleStartAudit = async () => {
-        if (!agentId || !agent) return;
-
-        // 检查是否为 Linux 系统
-        if (!agent.os.toLowerCase().includes('linux')) {
-            messageApi.warning('安全审计功能仅支持 Linux 系统');
-            return;
-        }
-
         setAuditing(true);
         try {
             await sendAuditCommand(agentId);
@@ -69,18 +51,6 @@ const AgentAudit = ({agentId}: AgentAuditProps) => {
             <div className="text-center py-12">
                 <Spin/>
             </div>
-        );
-    }
-
-    // 非 Linux 系统提示
-    if (agent && !agent.os.toLowerCase().includes('linux')) {
-        return (
-            <Alert
-                title="功能限制"
-                description="安全审计功能仅支持 Linux 系统。当前系统为 Windows 或其他系统，无法使用此功能。"
-                type="warning"
-                showIcon
-            />
         );
     }
 
