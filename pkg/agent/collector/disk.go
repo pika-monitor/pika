@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/pika-monitor/pika/internal/protocol"
@@ -76,8 +77,50 @@ func (d *DiskCollector) Collect() ([]protocol.DiskData, error) {
 		return nil, err
 	}
 
+	return d.collectPartitions(partitions, disk.Usage), nil
+}
+
+// APFS 系统卷可能挂载自快照，例如 /dev/disk3s3s1 与 /dev/disk3s1 同属 disk3。
+var apfsDevice = regexp.MustCompile(`^(/dev/disk[0-9]+)s[0-9]+(s[0-9]+)?$`)
+
+func (d *DiskCollector) collectPartitions(partitions []disk.PartitionStat, usageFor func(string) (*disk.UsageStat, error)) []protocol.DiskData {
 	var diskDataList []protocol.DiskData
+	var startupContainer string
+	// 优先统计根挂载点，避免 Data 卷先出现时改变上报标签。
+	for _, mount := range []string{"/", "/System/Volumes/Data"} {
+		if !d.config.ShouldIncludeDiskMountPoint(mount) {
+			continue
+		}
+		for _, part := range partitions {
+			if part.Fstype != "apfs" || part.Mountpoint != mount {
+				continue
+			}
+			match := apfsDevice.FindStringSubmatch(part.Device)
+			if match == nil {
+				continue
+			}
+			usage, err := usageFor(mount)
+			if err != nil || usage.Total == 0 || usage.Free > usage.Total {
+				continue
+			}
+			// gopsutil 返回单卷 Used，但 Total 和 Free 是共享容量。
+			used := usage.Total - usage.Free
+			startupContainer = match[1]
+			diskDataList = append(diskDataList, protocol.DiskData{
+				MountPoint: mount, Device: part.Device, Fstype: part.Fstype,
+				Total: usage.Total, Free: usage.Free, Used: used, UsagePercent: float64(used) / float64(usage.Total) * 100,
+			})
+			break
+		}
+		if startupContainer != "" {
+			break
+		}
+	}
+
 	for _, partition := range partitions {
+		if startupContainer != "" && partition.Fstype == "apfs" && strings.HasPrefix(partition.Device, startupContainer+"s") {
+			continue
+		}
 		// 跳过虚拟文件系统
 		if !isRealDisk(partition.Device, partition.Fstype) {
 			continue
@@ -94,7 +137,7 @@ func (d *DiskCollector) Collect() ([]protocol.DiskData, error) {
 		}
 
 		// 获取动态使用情况
-		usage, err := disk.Usage(partition.Mountpoint)
+		usage, err := usageFor(partition.Mountpoint)
 		if err != nil {
 			continue // 跳过无法访问的分区
 		}
@@ -115,10 +158,5 @@ func (d *DiskCollector) Collect() ([]protocol.DiskData, error) {
 		})
 	}
 
-	// 所有白名单分区均采集失败时，返回空列表表示异常
-	if len(diskDataList) == 0 {
-		return nil, nil
-	}
-
-	return diskDataList, nil
+	return diskDataList
 }
