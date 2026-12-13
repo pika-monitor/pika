@@ -69,6 +69,12 @@ func (r *AlertStateRepo) CleanupOldStates(ctx context.Context) error {
 		Delete(&models.AlertState{}).Error
 }
 
-func (r *AlertStateRepo) Clear(ctx context.Context) error {
-	return r.GetDB(ctx).WithContext(ctx).Where("1=1").Delete(&models.AlertState{}).Error
+func (r *AlertStateRepo) Clear(ctx context.Context, agentID string) error {
+	db := r.GetDB(ctx).WithContext(ctx)
+	if agentID != "" {
+		db = db.Where("agent_id = ?", agentID)
+	} else {
+		db = db.Where("1=1")
+	}
+	return db.Delete(&models.AlertState{}).Error
 }

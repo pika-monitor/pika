@@ -44,7 +44,7 @@ func (h *AlertHandler) ListAlertRecords(c *echo.Context) error {
 
 // ClearAlertRecords 清空告警记录
 func (h *AlertHandler) ClearAlertRecords(c *echo.Context) error {
-	if err := h.alertService.Clear(c.Request().Context()); err != nil {
+	if err := h.alertService.Clear(c.Request().Context(), c.QueryParam("agentId")); err != nil {
 		h.logger.Error("清空告警记录失败", zap.Error(err))
 		return orz.NewError(500, "清空告警记录失败")
 	}

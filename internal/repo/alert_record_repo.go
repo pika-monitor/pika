@@ -53,6 +53,12 @@ func (r *AlertRecordRepo) GetLatestAlertRecord(ctx context.Context, configID str
 	return &record, nil
 }
 
-func (r *AlertRecordRepo) Clear(ctx context.Context) error {
-	return r.GetDB(ctx).WithContext(ctx).Where("1=1").Delete(&models.AlertRecord{}).Error
+func (r *AlertRecordRepo) Clear(ctx context.Context, agentID string) error {
+	db := r.GetDB(ctx).WithContext(ctx)
+	if agentID != "" {
+		db = db.Where("agent_id = ?", agentID)
+	} else {
+		db = db.Where("1=1")
+	}
+	return db.Delete(&models.AlertRecord{}).Error
 }

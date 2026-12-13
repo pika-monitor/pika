@@ -49,17 +49,32 @@ func TestAlertClearSingleConnection(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	// 暂不创建状态表，让第二次删除失败，验证第一步回滚。
-	if err := service.Clear(ctx); err == nil || ctx.Err() != nil {
+	if err := service.Clear(ctx, ""); err == nil || ctx.Err() != nil {
 		t.Fatalf("expected missing state table error, got %v", err)
 	}
 	checkCount(&models.AlertRecord{}, 1)
 	if err := db.AutoMigrate(&models.AlertState{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&models.AlertState{ID: "agent:global:cpu"}).Error; err != nil {
+	if err := db.Create(&models.AlertState{ID: "agent:global:cpu", AgentID: "agent"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Clear(ctx); err != nil {
+	if err := db.Create(&models.AlertRecord{AgentID: "other"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&models.AlertState{ID: "other:global:cpu", AgentID: "other"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Clear(ctx, "agent"); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []any{&models.AlertRecord{}, &models.AlertState{}} {
+		checkCount(model, 1)
+		if err := db.Where("agent_id = ?", "other").First(model).Error; err != nil {
+			t.Fatalf("unrelated %T was removed: %v", model, err)
+		}
+	}
+	if err := service.Clear(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	checkCount(&models.AlertRecord{}, 0)

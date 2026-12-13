@@ -54,16 +54,16 @@ func NewAlertService(logger *zap.Logger, db *gorm.DB, propertyService *PropertyS
 }
 
 // Clear 清空告警记录
-func (s *AlertService) Clear(ctx context.Context) error {
+func (s *AlertService) Clear(ctx context.Context, agentID string) error {
 	return s.Service.Transaction(ctx, func(ctx context.Context) error {
 		// 清空告警记录
-		if err := s.AlertRecordRepo.Clear(ctx); err != nil {
+		if err := s.AlertRecordRepo.Clear(ctx, agentID); err != nil {
 			s.logger.Error("清空告警记录失败", zap.Error(err))
 			return err
 		}
 
 		// 清空告警状态
-		if err := s.AlertStateRepo.Clear(ctx); err != nil {
+		if err := s.AlertStateRepo.Clear(ctx, agentID); err != nil {
 			s.logger.Error("清空告警状态失败", zap.Error(err))
 			return err
 		}

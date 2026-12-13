@@ -32,6 +32,6 @@ export const getAlertRecords = async (
 // 清空告警记录
 export const clearAlertRecords = async (agentId?: string): Promise<void> => {
     let url = '/admin/alert-records';
-    if (agentId) url += `?agentId=${agentId}`;
+    if (agentId) url += `?agentId=${encodeURIComponent(agentId)}`;
     await del(url);
 };
