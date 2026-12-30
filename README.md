@@ -70,6 +70,10 @@ See [PostgreSQL guide](./docs/deployment-postgresql.md).
 - Docker 20.10+
 - Docker Compose 1.29+ (or `docker compose` v2)
 
+## Reporting a vulnerability
+
+Please report security issues privately to [typesafe@qq.com](mailto:typesafe@qq.com). See our [security policy](SECURITY.md) for details.
+
 ## Community
 
 - Community: See https://pika.termark.app for community channels.

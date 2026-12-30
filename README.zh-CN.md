@@ -86,6 +86,10 @@ docker-compose -f docker-compose.postgresql.yml up -d
 - Docker 20.10+
 - Docker Compose 1.29+
 
+## 安全漏洞报告
+
+发现安全漏洞，请私下发送邮件至 [typesafe@qq.com](mailto:typesafe@qq.com)。报告方式详见[安全政策](SECURITY.md)。
+
 ## 加入群聊 
 
 请见官网 https://pika.termark.app 获取社群入口
