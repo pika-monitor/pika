@@ -3,6 +3,7 @@ package handler
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -94,6 +95,10 @@ func (h *AgentHandler) GetInstallScript(c *echo.Context) error {
 		return orz.NewError(400, "token不能为空")
 	}
 
+	if _, err := h.apiKeyService.ValidateApiKey(c.Request().Context(), token, "agent"); err != nil {
+		return orz.NewError(http.StatusUnauthorized, "无效的 Agent API 密钥")
+	}
+
 	// 使用统一的 getServerURL 函数获取服务器地址（仅从配置读取）
 	serverUrl := strings.TrimSpace(h.getServerURL(c))
 	if serverUrl == "" {
@@ -104,6 +109,10 @@ func (h *AgentHandler) GetInstallScript(c *echo.Context) error {
 
 	script := `#!/bin/bash
 set -e
+
+SERVER_URL=` + bashSingleQuote(serverUrl) + `
+AGENT_TOKEN=` + bashSingleQuote(token) + `
+DOWNLOAD_KEY=` + bashSingleQuote(url.QueryEscape(token)) + `
 
 # 颜色输出
 RED='\033[0;31m'
@@ -186,7 +195,7 @@ detect_platform() {
 
 # 下载探针
 download_agent() {
-    local download_url="` + serverUrl + `/api/agent/downloads/agent-$PLATFORM?key=` + token + `"
+    local download_url="${SERVER_URL}/api/agent/downloads/agent-$PLATFORM?key=${DOWNLOAD_KEY}"
     local temp_file="/tmp/pika-agent-download"
 
     echo_info "正在下载探针..."
@@ -215,14 +224,11 @@ download_agent() {
 
 # 注册并启动服务
 register_agent() {
-    local endpoint="` + serverUrl + `"
-    local token="` + token + `"
-
     echo_info "正在注册探针..."
     if [ -n "$AGENT_NAME_CUSTOM" ]; then
-        /usr/local/bin/$AGENT_NAME register --endpoint "$endpoint" --token "$token" --name "$AGENT_NAME_CUSTOM" --yes
+        /usr/local/bin/$AGENT_NAME register --endpoint "$SERVER_URL" --token "$AGENT_TOKEN" --name "$AGENT_NAME_CUSTOM" --yes
     else
-        /usr/local/bin/$AGENT_NAME register --endpoint "$endpoint" --token "$token" --yes
+        /usr/local/bin/$AGENT_NAME register --endpoint "$SERVER_URL" --token "$AGENT_TOKEN" --yes
     fi
 }
 
