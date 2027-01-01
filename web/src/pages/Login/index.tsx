@@ -34,7 +34,8 @@ export default function Login() {
     const navigate = useNavigate();
     const {message} = App.useApp();
     const enabled = providers.filter(provider => config?.[provider.enabled]);
-    const hasOtherMethods = enabled.length > 0 || !!config?.passkeyEnabled;
+    const canLoginWithPasskey = !!(config?.passkeyEnabled && config?.passkeyLoginAvailable);
+    const hasOtherMethods = enabled.length > 0 || canLoginWithPasskey;
 
     const onFinish = async (values: LoginRequest) => {
         if (pending) return;
@@ -123,7 +124,7 @@ export default function Login() {
                     <>
                         {config?.passwordEnabled && <Divider plain>其他登录方式</Divider>}
                         <div className="space-y-3">
-                            {config?.passkeyEnabled && (
+                            {canLoginWithPasskey && (
                                 <Button block size="large" icon={<KeyRound size={17}/>}
                                         loading={pending === 'passkey'} disabled={!!pending && pending !== 'passkey'}
                                         onClick={loginWithPasskey}>

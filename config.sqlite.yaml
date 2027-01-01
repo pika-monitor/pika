@@ -53,13 +53,17 @@ App:
       - "your-github-username"
       - "another-username"
 
-  # Passkey (WebAuthn) 通行密钥配置（可选，默认启用；留空 RPID/RPOrigins 时按请求域名自动推断）
+  # Passkey (WebAuthn) 通行密钥配置（可选，默认启用）
+  # 生产环境请显式配置 RPOrigins（及 RPID）；多实例部署时请启用粘性会话（Sticky Session）
   # Passkey:
   #   Enabled: true
   #   RPDisplayName: "Pika Monitor"
   #   RPID: "pika.example.com"
   #   RPOrigins:
   #     - "https://pika.example.com"
+  #   TrustedProxies: # 仅当未配置 RPOrigins 且经过反代时，可配置受信任代理 IP/CIDR
+  #     - "127.0.0.1/32"
+  #   RecentAuthMinutes: 15 # 新增/删除通行密钥要求的近期认证窗口（分钟）
   GeoIP:
     Enabled: false
     DBPath: "./GeoLite2-City.mmdb"

@@ -256,6 +256,11 @@ func (s *GitHubOAuthService) cleanExpiredStates() {
 	}
 }
 
+// IsUserAllowed 检查用户是否在允许登录的白名单中
+func (s *GitHubOAuthService) IsUserAllowed(username string) bool {
+	return s.isUserAllowed(username)
+}
+
 // isUserAllowed 检查用户是否在白名单中
 func (s *GitHubOAuthService) isUserAllowed(username string) bool {
 	// 如果未配置白名单，则允许所有用户

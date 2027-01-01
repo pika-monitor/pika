@@ -19,10 +19,12 @@ type AppConfig struct {
 
 // PasskeyConfig Passkey (WebAuthn) 认证配置
 type PasskeyConfig struct {
-	Enabled       *bool    `json:"Enabled"`       // 是否启用 Passkey（默认启用）
-	RPDisplayName string   `json:"RPDisplayName"` // 显示名称（默认 "Pika Monitor"）
-	RPID          string   `json:"RPID"`          // Relying Party ID（留空时根据请求域名自动推断）
-	RPOrigins     []string `json:"RPOrigins"`     // 允许的 Origin 列表（留空时根据请求 Origin 自动推断）
+	Enabled           *bool    `json:"Enabled"`           // 是否启用 Passkey（默认启用）
+	RPDisplayName     string   `json:"RPDisplayName"`     // 显示名称（默认 "Pika Monitor"）
+	RPID              string   `json:"RPID"`              // Relying Party ID（建议显式配置，留空时从 RPOrigins 或可信配置推导）
+	RPOrigins         []string `json:"RPOrigins"`         // 允许的 Origin 列表（生产环境强烈建议显式配置）
+	TrustedProxies    []string `json:"TrustedProxies"`    // 受信任的反向代理 IP/CIDR 列表（仅命中时才信任 X-Forwarded-* 头）
+	RecentAuthMinutes int      `json:"RecentAuthMinutes"` // 敏感操作（绑定/删除 Passkey）要求的近期认证时间窗口（分钟，默认 15）
 }
 
 // ThemeConfig 可安装主题系统配置。

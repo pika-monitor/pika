@@ -3,6 +3,8 @@ package models
 // PasskeyCredential 管理后台用户绑定的 Passkey (WebAuthn) 凭据
 type PasskeyCredential struct {
 	ID             string `gorm:"primaryKey" json:"id"`                      // 记录 UUID
+	UserHandle     string `gorm:"index;not null" json:"-"`                   // 稳定、不可复用的内部 WebAuthn User Handle (UUID)
+	AuthSource     string `gorm:"index;not null" json:"authSource"`          // 认证来源: local, oidc, github
 	Username       string `gorm:"index;not null" json:"username"`            // 所属用户名
 	Name           string `gorm:"not null" json:"name"`                      // 凭据备注名称
 	CredentialID   string `gorm:"uniqueIndex;not null" json:"credentialId"`  // Base64URL 编码的 Credential ID

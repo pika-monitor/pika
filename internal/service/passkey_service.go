@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -23,23 +25,34 @@ import (
 	"gorm.io/gorm"
 )
 
-const passkeySessionTTL = 5 * time.Minute
+const (
+	passkeySessionTTL      = 5 * time.Minute
+	maxPasskeySessions     = 1024
+	sessionSweepInterval   = 1 * time.Minute
+	defaultRecentAuthMins  = 15
+	AuthSourceLocal        = "local"
+	AuthSourceOIDC         = "oidc"
+	AuthSourceGitHub       = "github"
+)
 
 type passkeySession struct {
-	Data      *webauthn.SessionData
-	Username  string
-	RPID      string
-	RPOrigins []string
-	ExpiresAt time.Time
+	Data       *webauthn.SessionData
+	Username   string
+	AuthSource string
+	UserHandle string
+	RPID       string
+	RPOrigins  []string
+	ExpiresAt  time.Time
 }
 
-// passkeyUser 实现 webauthn.User 接口
+// passkeyUser 实现 webauthn.User 接口，使用不可复用的内部 UserHandle 作为 WebAuthnID
 type passkeyUser struct {
+	userHandle  string
 	username    string
 	credentials []webauthn.Credential
 }
 
-func (u *passkeyUser) WebAuthnID() []byte                         { return []byte(u.username) }
+func (u *passkeyUser) WebAuthnID() []byte                         { return []byte(u.userHandle) }
 func (u *passkeyUser) WebAuthnName() string                       { return u.username }
 func (u *passkeyUser) WebAuthnDisplayName() string                { return u.username }
 func (u *passkeyUser) WebAuthnCredentials() []webauthn.Credential { return u.credentials }
@@ -48,6 +61,7 @@ func (u *passkeyUser) WebAuthnCredentials() []webauthn.Credential { return u.cre
 type PasskeyItem struct {
 	ID             string   `json:"id"`
 	Name           string   `json:"name"`
+	AuthSource     string   `json:"authSource"`
 	Transports     []string `json:"transports"`
 	BackupEligible bool     `json:"backupEligible"`
 	BackupState    bool     `json:"backupState"`
@@ -61,22 +75,66 @@ type PasskeyBeginResponse struct {
 	Options   any    `json:"options"`
 }
 
+// PasskeyLoginIdentity Passkey 登录验证通过后的身份信息
+type PasskeyLoginIdentity struct {
+	Username   string
+	AuthSource string
+	UserHandle string
+}
+
 // PasskeyService 管理后台 Passkey (WebAuthn) 服务
+// 注意：Challenge 会话存储在进程内存中，多实例部署时需启用粘性会话（Sticky Session）或替换为共享存储。
 type PasskeyService struct {
-	logger   *zap.Logger
-	repo     *repo.PasskeyRepo
-	cfg      *config.PasskeyConfig
-	mu       sync.Mutex
-	sessions map[string]*passkeySession
+	logger         *zap.Logger
+	repo           *repo.PasskeyRepo
+	appCfg         *config.AppConfig
+	cfg            *config.PasskeyConfig
+	trustedProxies []netip.Prefix
+	mu             sync.Mutex
+	sessions       map[string]*passkeySession
+	lastSweep      time.Time
 }
 
 func NewPasskeyService(logger *zap.Logger, db *gorm.DB, appConfig *config.AppConfig) *PasskeyService {
-	return &PasskeyService{
-		logger:   logger,
-		repo:     repo.NewPasskeyRepo(db),
-		cfg:      appConfig.Passkey,
-		sessions: make(map[string]*passkeySession),
+	var pkCfg *config.PasskeyConfig
+	if appConfig != nil {
+		pkCfg = appConfig.Passkey
 	}
+	var proxies []netip.Prefix
+	if pkCfg != nil {
+		proxies = parseTrustedProxies(logger, pkCfg.TrustedProxies)
+	}
+	return &PasskeyService{
+		logger:         logger,
+		repo:           repo.NewPasskeyRepo(db),
+		appCfg:         appConfig,
+		cfg:            pkCfg,
+		trustedProxies: proxies,
+		sessions:       make(map[string]*passkeySession),
+	}
+}
+
+func parseTrustedProxies(logger *zap.Logger, raw []string) []netip.Prefix {
+	prefixes := make([]netip.Prefix, 0, len(raw))
+	for _, item := range raw {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if strings.Contains(item, "/") {
+			if p, err := netip.ParsePrefix(item); err == nil {
+				prefixes = append(prefixes, p)
+				continue
+			}
+		} else if addr, err := netip.ParseAddr(item); err == nil {
+			prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+			continue
+		}
+		if logger != nil {
+			logger.Warn("忽略无效的 Passkey TrustedProxies 配置", zap.String("entry", item))
+		}
+	}
+	return prefixes
 }
 
 // IsEnabled Passkey 功能是否启用（默认启用，除非配置显式设为 false）
@@ -85,6 +143,15 @@ func (s *PasskeyService) IsEnabled() bool {
 		return *s.cfg.Enabled
 	}
 	return true
+}
+
+// RecentAuthWindow 返回敏感操作（新增/删除 Passkey）要求的近期认证时间窗口
+func (s *PasskeyService) RecentAuthWindow() time.Duration {
+	mins := defaultRecentAuthMins
+	if s.cfg != nil && s.cfg.RecentAuthMinutes > 0 {
+		mins = s.cfg.RecentAuthMinutes
+	}
+	return time.Duration(mins) * time.Minute
 }
 
 // HasAnyCredentials 数据库中是否已有至少一个 Passkey 凭据
@@ -96,7 +163,7 @@ func (s *PasskeyService) HasAnyCredentials(ctx context.Context) bool {
 	return count > 0
 }
 
-// resolveWebAuthn 根据配置和当前 HTTP 请求构造 WebAuthn 实例
+// resolveWebAuthn 从可信配置（而非客户端 Origin 头）确定允许的 RPID 与 RPOrigins。
 func (s *PasskeyService) resolveWebAuthn(req *http.Request) (*webauthn.WebAuthn, string, []string, error) {
 	displayName := "Pika Monitor"
 	var rpID string
@@ -108,22 +175,44 @@ func (s *PasskeyService) resolveWebAuthn(req *http.Request) (*webauthn.WebAuthn,
 		}
 		rpID = strings.TrimSpace(s.cfg.RPID)
 		for _, o := range s.cfg.RPOrigins {
-			if trimmed := strings.TrimSpace(o); trimmed != "" {
-				rpOrigins = append(rpOrigins, trimmed)
+			if normalized := normalizeOrigin(o); normalized != "" {
+				rpOrigins = append(rpOrigins, normalized)
 			}
 		}
 	}
 
-	inferredOrigin, inferredHost := inferOriginAndHost(req)
-	if rpID == "" {
-		rpID = inferredHost
+	// 若未显式配置 RPOrigins，按安全优先级推导（绝不信任客户端 Origin 请求头）
+	if len(rpOrigins) == 0 {
+		// 1. 优先从已启用的 OIDC / GitHub 可信 RedirectURL 推导站点 Origin
+		rpOrigins = s.originsFromAppConfig()
 	}
-	if len(rpOrigins) == 0 && inferredOrigin != "" {
-		rpOrigins = []string{inferredOrigin}
+	if len(rpOrigins) == 0 && req != nil {
+		// 2. 若请求来自显式配置的受信任代理，信任其 X-Forwarded-Proto + X-Forwarded-Host
+		if origin, host := s.originFromTrustedProxy(req); origin != "" {
+			rpOrigins = []string{origin}
+			if rpID == "" {
+				rpID = host
+			}
+		}
+	}
+	if len(rpOrigins) == 0 && req != nil {
+		// 3. 本地开发环境仅允许 localhost / 127.0.0.1 的直连 Host
+		if origin, host := originFromLocalhost(req); origin != "" {
+			rpOrigins = []string{origin}
+			if rpID == "" {
+				rpID = host
+			}
+		}
+	}
+
+	if rpID == "" && len(rpOrigins) > 0 {
+		if parsed, err := url.Parse(rpOrigins[0]); err == nil {
+			rpID = parsed.Hostname()
+		}
 	}
 
 	if rpID == "" || len(rpOrigins) == 0 {
-		return nil, "", nil, errors.New("无法确定 WebAuthn RPID 或 Origin，请检查访问域名或配置 App.Passkey")
+		return nil, "", nil, errors.New("未配置可信的 Passkey 站点来源，请在 config.yaml 中设置 App.Passkey.RPOrigins（及 RPID）")
 	}
 
 	wa, err := webauthn.New(&webauthn.Config{
@@ -135,6 +224,114 @@ func (s *PasskeyService) resolveWebAuthn(req *http.Request) (*webauthn.WebAuthn,
 		return nil, "", nil, fmt.Errorf("初始化 WebAuthn 失败: %w", err)
 	}
 	return wa, rpID, rpOrigins, nil
+}
+
+func (s *PasskeyService) originsFromAppConfig() []string {
+	if s.appCfg == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var origins []string
+	add := func(rawURL string) {
+		if o := normalizeOrigin(rawURL); o != "" {
+			if _, ok := seen[o]; !ok {
+				seen[o] = struct{}{}
+				origins = append(origins, o)
+			}
+		}
+	}
+	if s.appCfg.OIDC != nil && s.appCfg.OIDC.Enabled {
+		add(s.appCfg.OIDC.RedirectURL)
+	}
+	if s.appCfg.GitHub != nil && s.appCfg.GitHub.Enabled {
+		add(s.appCfg.GitHub.RedirectURL)
+	}
+	return origins
+}
+
+func (s *PasskeyService) isTrustedProxy(remoteAddr string) bool {
+	if len(s.trustedProxies) == 0 || remoteAddr == "" {
+		return false
+	}
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(host))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, prefix := range s.trustedProxies {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *PasskeyService) originFromTrustedProxy(req *http.Request) (string, string) {
+	if !s.isTrustedProxy(req.RemoteAddr) {
+		return "", ""
+	}
+	host := strings.TrimSpace(req.Header.Get("X-Forwarded-Host"))
+	if idx := strings.Index(host, ","); idx >= 0 {
+		host = strings.TrimSpace(host[:idx])
+	}
+	if host == "" {
+		host = strings.TrimSpace(req.Host)
+	}
+	if host == "" {
+		return "", ""
+	}
+	scheme := strings.TrimSpace(req.Header.Get("X-Forwarded-Proto"))
+	if idx := strings.Index(scheme, ","); idx >= 0 {
+		scheme = strings.TrimSpace(scheme[:idx])
+	}
+	if scheme != "http" && scheme != "https" {
+		if req.TLS != nil {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
+	}
+	parsed, err := url.Parse(scheme + "://" + host)
+	if err != nil || parsed.Host == "" {
+		return "", ""
+	}
+	return parsed.Scheme + "://" + parsed.Host, parsed.Hostname()
+}
+
+func originFromLocalhost(req *http.Request) (string, string) {
+	host := strings.TrimSpace(req.Host)
+	if host == "" {
+		return "", ""
+	}
+	scheme := "http"
+	if req.TLS != nil {
+		scheme = "https"
+	}
+	parsed, err := url.Parse(scheme + "://" + host)
+	if err != nil || parsed.Host == "" {
+		return "", ""
+	}
+	hostname := strings.ToLower(parsed.Hostname())
+	if hostname != "localhost" && hostname != "127.0.0.1" && hostname != "::1" {
+		return "", ""
+	}
+	return parsed.Scheme + "://" + parsed.Host, parsed.Hostname()
+}
+
+func normalizeOrigin(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host
 }
 
 func (s *PasskeyService) buildWebAuthn(rpID string, rpOrigins []string) (*webauthn.WebAuthn, error) {
@@ -149,51 +346,28 @@ func (s *PasskeyService) buildWebAuthn(rpID string, rpOrigins []string) (*webaut
 	})
 }
 
-func inferOriginAndHost(req *http.Request) (string, string) {
-	if req == nil {
-		return "", ""
-	}
-	if origin := strings.TrimSpace(req.Header.Get("Origin")); origin != "" {
-		if parsed, err := url.Parse(origin); err == nil && parsed.Scheme != "" && parsed.Host != "" {
-			return parsed.Scheme + "://" + parsed.Host, parsed.Hostname()
-		}
-	}
-	host := strings.TrimSpace(req.Header.Get("X-Forwarded-Host"))
-	if host == "" {
-		host = strings.TrimSpace(req.Host)
-	}
-	if host == "" {
-		return "", ""
-	}
-	scheme := strings.TrimSpace(req.Header.Get("X-Forwarded-Proto"))
-	if scheme == "" {
-		if req.TLS != nil {
-			scheme = "https"
-		} else {
-			scheme = "http"
-		}
-	}
-	parsed, err := url.Parse(scheme + "://" + host)
-	if err != nil {
-		return "", ""
-	}
-	return parsed.Scheme + "://" + parsed.Host, parsed.Hostname()
-}
-
-func (s *PasskeyService) saveSession(sess *passkeySession) string {
-	id := uuid.NewString()
-	sess.ExpiresAt = time.Now().Add(passkeySessionTTL)
+func (s *PasskeyService) saveSession(sess *passkeySession) (string, error) {
+	now := time.Now()
+	sess.ExpiresAt = now.Add(passkeySessionTTL)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
-	for k, v := range s.sessions {
-		if now.After(v.ExpiresAt) {
-			delete(s.sessions, k)
+
+	if now.Sub(s.lastSweep) >= sessionSweepInterval || len(s.sessions) >= maxPasskeySessions {
+		for k, v := range s.sessions {
+			if now.After(v.ExpiresAt) {
+				delete(s.sessions, k)
+			}
 		}
+		s.lastSweep = now
 	}
+	if len(s.sessions) >= maxPasskeySessions {
+		return "", errors.New("当前通行密钥验证请求过多，请稍后重试")
+	}
+
+	id := uuid.NewString()
 	s.sessions[id] = sess
-	return id
+	return id, nil
 }
 
 func (s *PasskeyService) popSession(id string) (*passkeySession, error) {
@@ -210,13 +384,17 @@ func (s *PasskeyService) popSession(id string) (*passkeySession, error) {
 	return sess, nil
 }
 
-func (s *PasskeyService) loadUserCredentials(ctx context.Context, username string) (*passkeyUser, error) {
-	records, err := s.repo.ListByUsername(ctx, username)
+func (s *PasskeyService) loadUserCredentials(ctx context.Context, authSource, username string) (*passkeyUser, error) {
+	records, err := s.repo.ListByUser(ctx, authSource, username)
 	if err != nil {
 		return nil, err
 	}
+	userHandle := ""
 	creds := make([]webauthn.Credential, 0, len(records))
 	for _, rec := range records {
+		if userHandle == "" && rec.UserHandle != "" {
+			userHandle = rec.UserHandle
+		}
 		var c webauthn.Credential
 		if err := json.Unmarshal([]byte(rec.CredentialJSON), &c); err != nil {
 			s.logger.Warn("反序列化 Passkey 凭据失败", zap.String("id", rec.ID), zap.Error(err))
@@ -224,22 +402,29 @@ func (s *PasskeyService) loadUserCredentials(ctx context.Context, username strin
 		}
 		creds = append(creds, c)
 	}
+	if userHandle == "" {
+		userHandle = uuid.NewString()
+	}
 	return &passkeyUser{
+		userHandle:  userHandle,
 		username:    username,
 		credentials: creds,
 	}, nil
 }
 
 // BeginRegistration 开始注册新 Passkey
-func (s *PasskeyService) BeginRegistration(ctx context.Context, username string, req *http.Request) (*PasskeyBeginResponse, error) {
+func (s *PasskeyService) BeginRegistration(ctx context.Context, authSource, username string, req *http.Request) (*PasskeyBeginResponse, error) {
 	if !s.IsEnabled() {
 		return nil, errors.New("Passkey 功能未启用")
+	}
+	if authSource == "" {
+		return nil, errors.New("缺少用户认证来源信息，请重新登录")
 	}
 	wa, rpID, rpOrigins, err := s.resolveWebAuthn(req)
 	if err != nil {
 		return nil, err
 	}
-	user, err := s.loadUserCredentials(ctx, username)
+	user, err := s.loadUserCredentials(ctx, authSource, username)
 	if err != nil {
 		return nil, err
 	}
@@ -254,19 +439,24 @@ func (s *PasskeyService) BeginRegistration(ctx context.Context, username string,
 		webauthn.WithExclusions(exclusions),
 		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
 			ResidentKey:      protocol.ResidentKeyRequirementRequired,
-			UserVerification: protocol.VerificationPreferred,
+			UserVerification: protocol.VerificationRequired,
 		}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("生成 Passkey 注册参数失败: %w", err)
 	}
 
-	sessionID := s.saveSession(&passkeySession{
-		Data:      sessionData,
-		Username:  username,
-		RPID:      rpID,
-		RPOrigins: rpOrigins,
+	sessionID, err := s.saveSession(&passkeySession{
+		Data:       sessionData,
+		Username:   username,
+		AuthSource: authSource,
+		UserHandle: user.userHandle,
+		RPID:       rpID,
+		RPOrigins:  rpOrigins,
 	})
+	if err != nil {
+		return nil, err
+	}
 
 	return &PasskeyBeginResponse{
 		SessionID: sessionID,
@@ -275,7 +465,7 @@ func (s *PasskeyService) BeginRegistration(ctx context.Context, username string,
 }
 
 // FinishRegistration 完成 Passkey 注册并持久化
-func (s *PasskeyService) FinishRegistration(ctx context.Context, username, sessionID, name string, rawCredential json.RawMessage) (*PasskeyItem, error) {
+func (s *PasskeyService) FinishRegistration(ctx context.Context, authSource, username, sessionID, name string, rawCredential json.RawMessage) (*PasskeyItem, error) {
 	if !s.IsEnabled() {
 		return nil, errors.New("Passkey 功能未启用")
 	}
@@ -283,7 +473,7 @@ func (s *PasskeyService) FinishRegistration(ctx context.Context, username, sessi
 	if err != nil {
 		return nil, err
 	}
-	if sess.Username != username {
+	if sess.Username != username || sess.AuthSource != authSource {
 		return nil, errors.New("Passkey 会话与当前用户不匹配")
 	}
 
@@ -292,10 +482,11 @@ func (s *PasskeyService) FinishRegistration(ctx context.Context, username, sessi
 		return nil, err
 	}
 
-	user, err := s.loadUserCredentials(ctx, username)
+	user, err := s.loadUserCredentials(ctx, authSource, username)
 	if err != nil {
 		return nil, err
 	}
+	user.userHandle = sess.UserHandle
 
 	parsed, err := protocol.ParseCredentialCreationResponseBody(bytes.NewReader(rawCredential))
 	if err != nil {
@@ -326,6 +517,8 @@ func (s *PasskeyService) FinishRegistration(ctx context.Context, username, sessi
 	now := time.Now().UnixMilli()
 	record := &models.PasskeyCredential{
 		ID:             uuid.NewString(),
+		UserHandle:     sess.UserHandle,
+		AuthSource:     authSource,
 		Username:       username,
 		Name:           trimmedName,
 		CredentialID:   base64.RawURLEncoding.EncodeToString(credential.ID),
@@ -343,6 +536,7 @@ func (s *PasskeyService) FinishRegistration(ctx context.Context, username, sessi
 
 	s.logger.Info("用户注册 Passkey 成功",
 		zap.String("username", username),
+		zap.String("authSource", authSource),
 		zap.String("passkeyId", record.ID),
 		zap.String("name", record.Name),
 	)
@@ -369,17 +563,20 @@ func (s *PasskeyService) BeginLogin(ctx context.Context, req *http.Request) (*Pa
 	}
 
 	assertion, sessionData, err := wa.BeginDiscoverableLogin(
-		webauthn.WithUserVerification(protocol.VerificationPreferred),
+		webauthn.WithUserVerification(protocol.VerificationRequired),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("生成 Passkey 登录参数失败: %w", err)
 	}
 
-	sessionID := s.saveSession(&passkeySession{
+	sessionID, err := s.saveSession(&passkeySession{
 		Data:      sessionData,
 		RPID:      rpID,
 		RPOrigins: rpOrigins,
 	})
+	if err != nil {
+		return nil, err
+	}
 
 	return &PasskeyBeginResponse{
 		SessionID: sessionID,
@@ -387,28 +584,27 @@ func (s *PasskeyService) BeginLogin(ctx context.Context, req *http.Request) (*Pa
 	}, nil
 }
 
-// FinishLogin 校验 Passkey 登录断言并返回认证成功的用户名
-func (s *PasskeyService) FinishLogin(ctx context.Context, sessionID string, rawCredential json.RawMessage) (string, error) {
+// FinishLogin 校验 Passkey 登录断言并返回认证成功的用户身份（含认证来源与内部 UserHandle）
+func (s *PasskeyService) FinishLogin(ctx context.Context, sessionID string, rawCredential json.RawMessage) (*PasskeyLoginIdentity, error) {
 	if !s.IsEnabled() {
-		return "", errors.New("Passkey 功能未启用")
+		return nil, errors.New("Passkey 功能未启用")
 	}
 	sess, err := s.popSession(sessionID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	wa, err := s.buildWebAuthn(sess.RPID, sess.RPOrigins)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	parsed, err := protocol.ParseCredentialRequestResponseBody(bytes.NewReader(rawCredential))
 	if err != nil {
-		return "", fmt.Errorf("解析 Passkey 登录响应失败: %w", err)
+		return nil, fmt.Errorf("解析 Passkey 登录响应失败: %w", err)
 	}
 
 	var matchedRecord *models.PasskeyCredential
-	var matchedUsername string
 
 	cred, err := wa.ValidateDiscoverableLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
 		credID := base64.RawURLEncoding.EncodeToString(rawID)
@@ -416,15 +612,20 @@ func (s *PasskeyService) FinishLogin(ctx context.Context, sessionID string, rawC
 		if err != nil {
 			return nil, errors.New("未找到对应的通行密钥")
 		}
+		if len(userHandle) > 0 && rec.UserHandle != "" && string(userHandle) != rec.UserHandle {
+			return nil, errors.New("通行密钥归属不匹配")
+		}
 		matchedRecord = rec
-		matchedUsername = rec.Username
-		return s.loadUserCredentials(ctx, rec.Username)
+		return s.loadUserCredentials(ctx, rec.AuthSource, rec.Username)
 	}, *sess.Data, parsed)
 	if err != nil {
-		return "", fmt.Errorf("Passkey 校验失败: %w", err)
+		return nil, fmt.Errorf("Passkey 校验失败: %w", err)
+	}
+	if matchedRecord == nil {
+		return nil, errors.New("未找到对应的通行密钥")
 	}
 
-	if matchedRecord != nil && cred != nil {
+	if cred != nil {
 		if updatedJSON, err := json.Marshal(cred); err == nil {
 			if updateErr := s.repo.UpdateCredentialAfterLogin(
 				ctx,
@@ -439,12 +640,16 @@ func (s *PasskeyService) FinishLogin(ctx context.Context, sessionID string, rawC
 		}
 	}
 
-	return matchedUsername, nil
+	return &PasskeyLoginIdentity{
+		Username:   matchedRecord.Username,
+		AuthSource: matchedRecord.AuthSource,
+		UserHandle: matchedRecord.UserHandle,
+	}, nil
 }
 
-// ListByUsername 列出用户的所有 Passkey
-func (s *PasskeyService) ListByUsername(ctx context.Context, username string) ([]PasskeyItem, error) {
-	records, err := s.repo.ListByUsername(ctx, username)
+// ListByUser 列出指定认证来源和用户名的所有 Passkey
+func (s *PasskeyService) ListByUser(ctx context.Context, authSource, username string) ([]PasskeyItem, error) {
+	records, err := s.repo.ListByUser(ctx, authSource, username)
 	if err != nil {
 		return nil, err
 	}
@@ -456,12 +661,12 @@ func (s *PasskeyService) ListByUsername(ctx context.Context, username string) ([
 }
 
 // Rename 重命名用户的指定 Passkey
-func (s *PasskeyService) Rename(ctx context.Context, id, username, name string) error {
+func (s *PasskeyService) Rename(ctx context.Context, id, authSource, username, name string) error {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return errors.New("通行密钥名称不能为空")
 	}
-	affected, err := s.repo.UpdateName(ctx, id, username, trimmed)
+	affected, err := s.repo.UpdateName(ctx, id, authSource, username, trimmed)
 	if err != nil {
 		return err
 	}
@@ -472,8 +677,8 @@ func (s *PasskeyService) Rename(ctx context.Context, id, username, name string) 
 }
 
 // Delete 删除用户的指定 Passkey
-func (s *PasskeyService) Delete(ctx context.Context, id, username string) error {
-	affected, err := s.repo.DeleteByIDAndUsername(ctx, id, username)
+func (s *PasskeyService) Delete(ctx context.Context, id, authSource, username string) error {
+	affected, err := s.repo.DeleteByIDAndUser(ctx, id, authSource, username)
 	if err != nil {
 		return err
 	}
@@ -494,6 +699,7 @@ func toPasskeyItem(rec *models.PasskeyCredential) *PasskeyItem {
 	return &PasskeyItem{
 		ID:             rec.ID,
 		Name:           rec.Name,
+		AuthSource:     rec.AuthSource,
 		Transports:     transports,
 		BackupEligible: rec.BackupEligible,
 		BackupState:    rec.BackupState,

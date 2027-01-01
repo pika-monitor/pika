@@ -191,13 +191,6 @@ func setupApi(app *orz.App, components *AppComponents) error {
 		adminApi.GET("/account/info", components.AccountHandler.GetCurrentUser)
 		adminApi.POST("/logout", components.AccountHandler.Logout)
 
-		// Passkey 通行密钥管理
-		adminApi.GET("/passkeys", components.PasskeyHandler.List)
-		adminApi.POST("/passkeys/register/begin", components.PasskeyHandler.BeginRegister)
-		adminApi.POST("/passkeys/register/finish", components.PasskeyHandler.FinishRegister)
-		adminApi.PUT("/passkeys/:id", components.PasskeyHandler.Rename)
-		adminApi.DELETE("/passkeys/:id", components.PasskeyHandler.Delete)
-
 		// API密钥管理
 		adminApi.GET("/api-keys", components.ApiKeyHandler.Paging)
 		adminApi.POST("/api-keys", components.ApiKeyHandler.Create)
@@ -295,6 +288,17 @@ func setupApi(app *orz.App, components *AppComponents) error {
 		adminApi.PUT("/themes/:id/activate", components.ThemeHandler.Activate)
 		adminApi.DELETE("/themes/:id", components.ThemeHandler.Delete)
 		adminApi.GET("/themes/:id/preview", components.ThemeHandler.Preview)
+	}
+
+	// Passkey 通行密钥管理（仅允许用户 JWT 会话，严禁 Admin API Key 管理个人登录凭据）
+	passkeyAdminApi := e.Group("/api/admin/passkeys")
+	passkeyAdminApi.Use(JWTAuthMiddleware(components.AccountHandler))
+	{
+		passkeyAdminApi.GET("", components.PasskeyHandler.List)
+		passkeyAdminApi.POST("/register/begin", components.PasskeyHandler.BeginRegister)
+		passkeyAdminApi.POST("/register/finish", components.PasskeyHandler.FinishRegister)
+		passkeyAdminApi.PUT("/:id", components.PasskeyHandler.Rename)
+		passkeyAdminApi.DELETE("/:id", components.PasskeyHandler.Delete)
 	}
 
 	// OIDC 认证路由（如果启用）
@@ -515,6 +519,11 @@ func JWTAuthMiddleware(accountHandler *handler.AccountHandler) echo.MiddlewareFu
 			// 将用户信息存入 context
 			c.Set("userID", claims.UserID)
 			c.Set("username", claims.Username)
+			c.Set("authSource", claims.AuthSource)
+			if claims.IssuedAt != nil {
+				c.Set("authIssuedAt", claims.IssuedAt.Time)
+			}
+			c.Set("authType", "jwt")
 			c.Set("authenticated", true)
 
 			return next(c)

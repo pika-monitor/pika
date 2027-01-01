@@ -8,11 +8,13 @@ export interface AuthConfig {
     githubEnabled: boolean;
     passwordEnabled: boolean;
     passkeyEnabled: boolean;
+    passkeyLoginAvailable: boolean;
 }
 
 export interface PasskeyItem {
     id: string;
     name: string;
+    authSource?: string;
     transports: string[];
     backupEligible: boolean;
     backupState: boolean;
