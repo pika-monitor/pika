@@ -43,8 +43,9 @@ func startAgent(ctx context.Context, cancel context.CancelFunc, cfg *config.Conf
 		slog.Warn("failed to clean legacy metrics buffer", "error", err)
 	}
 
-	// 创建 Agent 实例
+	// 创建 Agent 实例并在启动任何后台协程前统一注入外层取消函数
 	a := New(cfg)
+	a.SetCancel(cancel)
 
 	// 启动自动更新（如果启用）
 	if cfg.AutoUpdate.Enabled {
@@ -53,23 +54,21 @@ func startAgent(ctx context.Context, cancel context.CancelFunc, cfg *config.Conf
 			slog.Warn("创建更新器失败", "error", err)
 		} else {
 			upd.SetBeforeRestart(func() {
-				if cancel != nil {
-					cancel()
+				a.RequestShutdown(exitReasonUpdate)
+				if !a.WaitStopped(3 * time.Second) {
+					slog.Warn("等待探针关闭连接超时，继续退出以完成更新")
 				}
-				a.Stop()
-				// 留出短暂时间让 runOnce 发送 WebSocket Close 帧
-				time.Sleep(300 * time.Millisecond)
 			})
 			go upd.Start(ctx)
 		}
 	}
 
-	// 在后台启动 Agent；若非主动取消却意外退出，直接非零退出交给服务管理器拉起，防止假在线
+	// 在后台启动 Agent；区分正常停止、更新、卸载与真正的异常退出
 	go func() {
 		if err := a.Start(ctx); err != nil {
 			slog.Error("探针运行出错", "error", err)
 		}
-		if ctx.Err() == nil {
+		if a.ExitReason() == exitReasonNone && ctx.Err() == nil {
 			slog.Error("探针主循环意外退出，进程即将退出以触发服务重启")
 			os.Exit(1)
 		}
@@ -168,8 +167,9 @@ func serviceOptions(goos string) service.KeyValue {
 	switch goos {
 	case "darwin":
 	case "linux":
-		// 使用自定义 systemd 模板（支持自定义 RestartSec=5）
+		// 使用自定义 systemd 模板（支持自定义 RestartSec=5 及专用更新退出码 42）
 		options["SystemdScript"] = systemdScript
+		options["SuccessExitStatus"] = "42"
 	case "windows":
 		// 失败动作: 重启服务
 		options["OnFailure"] = "restart"

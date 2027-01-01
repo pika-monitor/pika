@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -57,14 +56,6 @@ func newMetricsScheduler(m *collector.Manager) *metricsScheduler {
 			{name: "host", required: true, interval: 60 * time.Second, fn: m.CollectHost},
 		},
 	}
-}
-
-// collectResult 单个采集器的执行结果
-type collectResult struct {
-	name     string
-	required bool
-	sample   protocol.MetricSample
-	err      error
 }
 
 // dispatch 非阻塞调度本 tick 到期的采集器：每个采集器独立运行并实时回调 onSample，
@@ -132,68 +123,4 @@ func (s *metricsScheduler) dispatch(now time.Time, onSample func(protocol.Metric
 			}
 		}(c)
 	}
-}
-
-// collect 按实际时间执行到期的采集器，错过的周期不补跑。
-// 到期采集器并行执行，每个有 panic 恢复；错误按 ErrNoData/required/optional 三态分类。
-func (s *metricsScheduler) collect(now time.Time) (samples []protocol.MetricSample, hasError bool) {
-	results := make(chan collectResult, len(s.collectors))
-	var wg sync.WaitGroup
-
-	s.mu.Lock()
-	for i := range s.collectors {
-		c := &s.collectors[i]
-		if c.interval <= 0 || now.Before(c.nextDue) {
-			continue
-		}
-		if !c.running.CompareAndSwap(false, true) {
-			continue
-		}
-		if c.nextDue.IsZero() {
-			c.nextDue = now.Add(c.interval)
-		} else {
-			missed := now.Sub(c.nextDue) / c.interval
-			c.nextDue = c.nextDue.Add((missed + 1) * c.interval)
-		}
-
-		wg.Go(func() {
-			defer c.running.Store(false)
-			defer func() {
-				if r := recover(); r != nil {
-					slog.Error("采集器 panic", "collector", c.name, "panic", r)
-					results <- collectResult{name: c.name, required: c.required, err: fmt.Errorf("panic: %v", r)}
-				}
-			}()
-
-			start := time.Now()
-			sample, err := c.fn()
-			if d := time.Since(start); d > slowCollectorThreshold {
-				slog.Info("采集耗时", "collector", c.name, "duration", d)
-			}
-			results <- collectResult{name: c.name, required: c.required, sample: sample, err: err}
-		})
-	}
-	s.mu.Unlock()
-
-	wg.Wait()
-	close(results)
-
-	samples = make([]protocol.MetricSample, 0, len(s.collectors))
-	for r := range results {
-		if r.err != nil {
-			if errors.Is(r.err, collector.ErrNoData) {
-				continue
-			}
-			if r.required {
-				slog.Warn("采集指标失败", "collector", r.name, "error", r.err)
-				hasError = true
-			} else {
-				slog.Info("采集可选指标失败", "collector", r.name, "error", r.err)
-			}
-			continue
-		}
-		samples = append(samples, r.sample)
-	}
-
-	return samples, hasError
 }

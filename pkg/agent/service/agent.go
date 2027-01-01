@@ -83,12 +83,23 @@ func (sc *safeConn) WriteControl(messageType int, data []byte, deadline time.Tim
 	return sc.conn.WriteControl(messageType, data, deadline)
 }
 
+const (
+	exitReasonNone int32 = iota
+	exitReasonNormalStop
+	exitReasonUpdate
+	exitReasonUninstall
+)
+
 // Agent 探针服务
 type Agent struct {
 	cfg              *config.Config
 	idMgr            *id.Manager
 	bootID           string
+	cancelMu         sync.Mutex
 	cancel           context.CancelFunc
+	exitReason       atomic.Int32
+	stopped          chan struct{}
+	stopOnce         sync.Once
 	connMu           sync.RWMutex
 	activeConn       *safeConn
 	collectorMu      sync.RWMutex
@@ -107,6 +118,7 @@ func New(cfg *config.Config) *Agent {
 		cfg:              cfg,
 		idMgr:            id.NewManager(),
 		bootID:           uuid.NewString(),
+		stopped:          make(chan struct{}),
 		collectorManager: collector.NewManager(cfg),
 		metricsStore:     newMetricsStore(),
 		outbox:           newOutbox(),
@@ -115,11 +127,44 @@ func New(cfg *config.Config) *Agent {
 	}
 }
 
+// SetCancel 在启动任何后台协程之前注入外层取消函数，避免并发初始化竞态。
+func (a *Agent) SetCancel(cancel context.CancelFunc) {
+	a.cancelMu.Lock()
+	defer a.cancelMu.Unlock()
+	a.cancel = cancel
+}
+
+// RequestShutdown 标记退出原因并取消运行上下文。
+func (a *Agent) RequestShutdown(reason int32) {
+	a.exitReason.CompareAndSwap(exitReasonNone, reason)
+	a.cancelMu.Lock()
+	cancel := a.cancel
+	a.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// ExitReason 返回主动触发的退出原因（0 表示非主动退出）。
+func (a *Agent) ExitReason() int32 {
+	return a.exitReason.Load()
+}
+
+// WaitStopped 等待 Start 主循环完成清理（包含发送 WebSocket Close 帧），带超时兜底。
+func (a *Agent) WaitStopped(timeout time.Duration) bool {
+	select {
+	case <-a.stopped:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
 // Start 启动探针服务
 func (a *Agent) Start(ctx context.Context) error {
-	// 创建可取消的 context
-	ctx, cancel := context.WithCancel(ctx)
-	a.cancel = cancel
+	defer a.stopOnce.Do(func() {
+		close(a.stopped)
+	})
 
 	// 采集与发送解耦：采集永远运行（断线也写快照），发送独立读快照上报
 	go a.collectLoop(ctx)
@@ -172,9 +217,7 @@ func (a *Agent) Start(ctx context.Context) error {
 
 // Stop 停止探针服务
 func (a *Agent) Stop() {
-	if a.cancel != nil {
-		a.cancel()
-	}
+	a.RequestShutdown(exitReasonNormalStop)
 }
 
 // runOnce 运行一次探针连接
@@ -1033,10 +1076,8 @@ func (a *Agent) handleUninstall() {
 
 	slog.Info("探针卸载成功，即将退出...")
 
-	// 卸载成功后，触发停止信号
-	if a.cancel != nil {
-		a.cancel()
-	}
+	// 卸载成功后标记为主动卸载并取消外层上下文，避免被服务守护误判为异常崩溃
+	a.RequestShutdown(exitReasonUninstall)
 }
 
 // handleSSHLoginConfig 处理 SSH 登录监控配置
