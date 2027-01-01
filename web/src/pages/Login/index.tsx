@@ -3,11 +3,19 @@ import {useNavigate} from 'react-router-dom';
 import {useQuery} from '@tanstack/react-query';
 import {App, Button, Divider, Form, Input, Spin} from 'antd';
 import {GithubOutlined} from '@ant-design/icons';
-import {Globe, LockKeyhole, UserRound} from 'lucide-react';
-import {getAuthConfig, getGitHubAuthURL, getOIDCAuthURL, login} from '@/api/auth';
+import {Globe, KeyRound, LockKeyhole, UserRound} from 'lucide-react';
+import {
+    beginPasskeyLogin,
+    finishPasskeyLogin,
+    getAuthConfig,
+    getGitHubAuthURL,
+    getOIDCAuthURL,
+    login,
+} from '@/api/auth';
 import {useRuntimeConfig} from '@/api/runtime';
 import {ThemeToggle} from '@/components/ThemeToggle';
 import {saveSession} from '@/lib/session';
+import {getPasskeySupport, startPasskeyAuthentication} from '@/lib/webauthn';
 import type {LoginRequest} from '@/types';
 
 const providers = [
@@ -22,10 +30,11 @@ export default function Login() {
         queryKey: ['auth', 'config'],
         queryFn: async () => (await getAuthConfig()).data,
     });
-    const [pending, setPending] = useState<'password' | Provider['name'] | null>(null);
+    const [pending, setPending] = useState<'password' | 'passkey' | Provider['name'] | null>(null);
     const navigate = useNavigate();
     const {message} = App.useApp();
     const enabled = providers.filter(provider => config?.[provider.enabled]);
+    const hasOtherMethods = enabled.length > 0 || !!config?.passkeyEnabled;
 
     const onFinish = async (values: LoginRequest) => {
         if (pending) return;
@@ -52,6 +61,27 @@ export default function Login() {
         }
     };
 
+    const loginWithPasskey = async () => {
+        if (pending) return;
+        const support = getPasskeySupport();
+        if (!support.supported) {
+            message.warning(support.reason || '当前环境不支持通行密钥');
+            return;
+        }
+        setPending('passkey');
+        try {
+            const {data: beginData} = await beginPasskeyLogin();
+            const credential = await startPasskeyAuthentication(beginData.options);
+            const {data: loginData} = await finishPasskeyLogin(beginData.sessionId, credential);
+            saveSession(loginData);
+            message.success('欢迎回来');
+            navigate('/admin/agents', {replace: true});
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : '通行密钥登录失败，请稍后重试');
+            setPending(null);
+        }
+    };
+
     return (
         <div className="relative grid min-h-dvh place-items-center bg-[#f6f7f9] px-4 py-20 dark:bg-[#0f1115]">
             <div className="absolute right-4 top-4"><ThemeToggle/></div>
@@ -67,7 +97,7 @@ export default function Login() {
 
                 {isPending ? (
                     <div role="status" className="flex justify-center gap-2"><Spin/>正在加载登录方式…</div>
-                ) : !config || (!config.passwordEnabled && !enabled.length) ? (
+                ) : !config || (!config.passwordEnabled && !hasOtherMethods) ? (
                     <div role="alert" className="space-y-4 text-center">
                         <div>{config ? '暂无可用的登录方式，请联系管理员' : '无法加载登录方式'}</div>
                         <Button loading={isFetching} onClick={() => refetch()}>重新加载</Button>
@@ -89,17 +119,28 @@ export default function Login() {
                         </Button>
                     </Form>
                 )}
-                {enabled.length > 0 && (
+                {hasOtherMethods && (
                     <>
                         {config?.passwordEnabled && <Divider plain>其他登录方式</Divider>}
-                        <div className="grid auto-cols-fr grid-flow-col gap-3">
-                            {enabled.map(provider => (
-                                <Button key={provider.name} block size="large" icon={provider.icon}
-                                        loading={pending === provider.name} disabled={!!pending && pending !== provider.name}
-                                        onClick={() => redirect(provider)}>
-                                    {provider.name}
+                        <div className="space-y-3">
+                            {config?.passkeyEnabled && (
+                                <Button block size="large" icon={<KeyRound size={17}/>}
+                                        loading={pending === 'passkey'} disabled={!!pending && pending !== 'passkey'}
+                                        onClick={loginWithPasskey}>
+                                    使用通行密钥 (Passkey) 登录
                                 </Button>
-                            ))}
+                            )}
+                            {enabled.length > 0 && (
+                                <div className="grid auto-cols-fr grid-flow-col gap-3">
+                                    {enabled.map(provider => (
+                                        <Button key={provider.name} block size="large" icon={provider.icon}
+                                                loading={pending === provider.name} disabled={!!pending && pending !== provider.name}
+                                                onClick={() => redirect(provider)}>
+                                            {provider.name}
+                                        </Button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     </>
                 )}

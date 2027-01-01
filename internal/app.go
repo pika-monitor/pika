@@ -140,6 +140,8 @@ func setupApi(app *orz.App, components *AppComponents) error {
 		publicApi.GET("/auth/config", components.AccountHandler.GetAuthConfig)
 		publicApi.GET("/auth/oidc/url", components.AccountHandler.GetOIDCAuthURL)
 		publicApi.GET("/auth/github/url", components.AccountHandler.GetGitHubAuthURL)
+		publicApi.POST("/auth/passkey/login/begin", components.PasskeyHandler.BeginLogin)
+		publicApi.POST("/auth/passkey/login/finish", components.PasskeyHandler.FinishLogin)
 		publicApi.GET("/config", components.WebHandler.PublicConfig)
 
 		// Agent 版本和下载（完全公开，无需任何认证）
@@ -188,6 +190,13 @@ func setupApi(app *orz.App, components *AppComponents) error {
 		// 账户相关
 		adminApi.GET("/account/info", components.AccountHandler.GetCurrentUser)
 		adminApi.POST("/logout", components.AccountHandler.Logout)
+
+		// Passkey 通行密钥管理
+		adminApi.GET("/passkeys", components.PasskeyHandler.List)
+		adminApi.POST("/passkeys/register/begin", components.PasskeyHandler.BeginRegister)
+		adminApi.POST("/passkeys/register/finish", components.PasskeyHandler.FinishRegister)
+		adminApi.PUT("/passkeys/:id", components.PasskeyHandler.Rename)
+		adminApi.DELETE("/passkeys/:id", components.PasskeyHandler.Delete)
 
 		// API密钥管理
 		adminApi.GET("/api-keys", components.ApiKeyHandler.Paging)
@@ -314,9 +323,10 @@ func autoMigrate(database *gorm.DB) error {
 		&models.AlertRule{},     // 告警规则
 		&models.MonitorTask{},   // 服务监控
 		&models.TamperEvent{},   // 防篡改事件
-		&models.DDNSConfig{},    // DDNS 配置
-		&models.DDNSRecord{},    // DDNS 记录
-		&models.SSHLoginEvent{}, // SSH 登录事件
+		&models.DDNSConfig{},        // DDNS 配置
+		&models.DDNSRecord{},        // DDNS 记录
+		&models.SSHLoginEvent{},     // SSH 登录事件
+		&models.PasskeyCredential{}, // Passkey 通行密钥
 	)
 }
 

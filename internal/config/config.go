@@ -11,9 +11,18 @@ type AppConfig struct {
 	Users           map[string]string  `json:"Users"`           // 用户名 -> bcrypt加密的密码
 	OIDC            *OIDCConfig        `json:"OIDC"`            // OIDC配置（可选）
 	GitHub          *GitHubOAuthConfig `json:"GitHub"`          // GitHub OAuth配置（可选）
+	Passkey         *PasskeyConfig     `json:"Passkey"`         // Passkey (WebAuthn) 配置（可选）
 	GeoIP           *GeoIPConfig       `json:"GeoIP"`           // GeoIP配置（可选）
 	VictoriaMetrics *VMConfig          `json:"VictoriaMetrics"` // VictoriaMetrics配置（可选）
 	Theme           *ThemeConfig       `json:"Theme"`           // 主题系统配置（可选）
+}
+
+// PasskeyConfig Passkey (WebAuthn) 认证配置
+type PasskeyConfig struct {
+	Enabled       *bool    `json:"Enabled"`       // 是否启用 Passkey（默认启用）
+	RPDisplayName string   `json:"RPDisplayName"` // 显示名称（默认 "Pika Monitor"）
+	RPID          string   `json:"RPID"`          // Relying Party ID（留空时根据请求域名自动推断）
+	RPOrigins     []string `json:"RPOrigins"`     // 允许的 Origin 列表（留空时根据请求 Origin 自动推断）
 }
 
 // ThemeConfig 可安装主题系统配置。

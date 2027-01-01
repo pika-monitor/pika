@@ -52,6 +52,14 @@ App:
     AllowedUsers: # 允许登录的 GitHub 用户名白名单，不配置或留空则允许所有用户
       - "your-github-username"
       - "another-username"
+
+  # Passkey (WebAuthn) 通行密钥配置（可选，默认启用；留空 RPID/RPOrigins 时按请求域名自动推断）
+  # Passkey:
+  #   Enabled: true
+  #   RPDisplayName: "Pika Monitor"
+  #   RPID: "pika.example.com"
+  #   RPOrigins:
+  #     - "https://pika.example.com"
   GeoIP:
     Enabled: false
     DBPath: "./GeoLite2-City.mmdb"

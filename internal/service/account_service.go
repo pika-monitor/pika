@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"time"
 
 	"github.com/go-errors/errors"
@@ -10,7 +12,7 @@ import (
 	"go.uber.org/zap"
 )
 
-func NewAccountService(logger *zap.Logger, userService *UserService, oidcService *OIDCService, githubService *GitHubOAuthService, appConfig *config.AppConfig) *AccountService {
+func NewAccountService(logger *zap.Logger, userService *UserService, oidcService *OIDCService, githubService *GitHubOAuthService, passkeyService *PasskeyService, appConfig *config.AppConfig) *AccountService {
 	jwtSecret := appConfig.JWT.Secret
 	tokenExpireHours := appConfig.JWT.ExpiresHours
 
@@ -29,6 +31,7 @@ func NewAccountService(logger *zap.Logger, userService *UserService, oidcService
 		userService:      userService,
 		oidcService:      oidcService,
 		githubService:    githubService,
+		passkeyService:   passkeyService,
 		jwtSecret:        jwtSecret,
 		tokenExpireHours: tokenExpireHours,
 	}
@@ -40,6 +43,7 @@ type AccountService struct {
 	userService      *UserService
 	oidcService      *OIDCService
 	githubService    *GitHubOAuthService
+	passkeyService   *PasskeyService
 	jwtSecret        string
 	tokenExpireHours int
 }
@@ -170,6 +174,7 @@ type AuthConfig struct {
 	OIDCEnabled     bool `json:"oidcEnabled"`
 	GitHubEnabled   bool `json:"githubEnabled"`
 	PasswordEnabled bool `json:"passwordEnabled"`
+	PasskeyEnabled  bool `json:"passkeyEnabled"`
 }
 
 // GetAuthConfig 获取认证配置
@@ -178,7 +183,43 @@ func (s *AccountService) GetAuthConfig() *AuthConfig {
 		OIDCEnabled:     s.oidcService.IsEnabled(),
 		GitHubEnabled:   s.githubService.IsEnabled(),
 		PasswordEnabled: s.userService.IsEnabled(),
+		PasskeyEnabled:  s.passkeyService != nil && s.passkeyService.IsEnabled(),
 	}
+}
+
+// BeginPasskeyLogin 开始 Passkey 登录
+func (s *AccountService) BeginPasskeyLogin(ctx context.Context, req *http.Request) (*PasskeyBeginResponse, error) {
+	if s.passkeyService == nil || !s.passkeyService.IsEnabled() {
+		return nil, errors.New("Passkey 未启用")
+	}
+	return s.passkeyService.BeginLogin(ctx, req)
+}
+
+// LoginWithPasskey 使用 Passkey 完成登录并签发 JWT
+func (s *AccountService) LoginWithPasskey(ctx context.Context, sessionID string, rawCredential json.RawMessage) (*LoginResponse, error) {
+	if s.passkeyService == nil || !s.passkeyService.IsEnabled() {
+		return nil, errors.New("Passkey 未启用")
+	}
+
+	username, err := s.passkeyService.FinishLogin(ctx, sessionID, rawCredential)
+	if err != nil {
+		return nil, err
+	}
+
+	token, expiresAt, err := s.generateToken(username, username)
+	if err != nil {
+		return nil, err
+	}
+
+	s.logger.Info("Passkey 登录成功", zap.String("username", username))
+
+	return &LoginResponse{
+		Token:     token,
+		ExpiresAt: expiresAt,
+		User: &UserInfo{
+			Username: username,
+		},
+	}, nil
 }
 
 // OIDCAuthURL OIDC 认证 URL 响应
