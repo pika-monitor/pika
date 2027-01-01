@@ -256,6 +256,17 @@ func TestPasskeyService_OriginTrustPolicy(t *testing.T) {
 	}
 }
 
+func extractUserHandle(id any) []byte {
+	switch v := id.(type) {
+	case protocol.URLEncodedBase64:
+		return []byte(v)
+	case []byte:
+		return v
+	default:
+		return nil
+	}
+}
+
 func TestPasskeyService_FullFlowRevocationReplayOriginAndDelete(t *testing.T) {
 	ctx := context.Background()
 	db := newTestPasskeyDB(t)
@@ -302,7 +313,7 @@ func TestPasskeyService_FullFlowRevocationReplayOriginAndDelete(t *testing.T) {
 		t.Fatalf("expected VerificationRequired for registration, got %v", creationOpts.AuthenticatorSelection.UserVerification)
 	}
 	challenge := base64.RawURLEncoding.EncodeToString(creationOpts.Challenge)
-	userHandle := []byte(creationOpts.User.ID.([]byte))
+	userHandle := extractUserHandle(creationOpts.User.ID)
 
 	auth := newVirtualAuthenticator(t)
 
@@ -325,7 +336,7 @@ func TestPasskeyService_FullFlowRevocationReplayOriginAndDelete(t *testing.T) {
 	}
 	creationOpts2 := beginReg2.Options.(protocol.PublicKeyCredentialCreationOptions)
 	challenge2 := base64.RawURLEncoding.EncodeToString(creationOpts2.Challenge)
-	userHandle2 := []byte(creationOpts2.User.ID.([]byte))
+	userHandle2 := extractUserHandle(creationOpts2.User.ID)
 	goodResp2 := auth.makeCreationResponse(t, "pika.example.com", "https://pika.example.com", challenge2, userHandle2)
 
 	item, err := pkSvc.FinishRegistration(ctx, AuthSourceLocal, "admin", beginReg2.SessionID, "MacBook Touch ID", goodResp2)
