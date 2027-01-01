@@ -1,8 +1,8 @@
 :root {
-  --la-bg: #faf8f8;
-  --la-surface: #ffffff;
-  --la-surface-2: #faf6f7;
-  --la-border: #ede6e8;
+  --la-bg: #f8f5f6;
+  --la-surface: rgba(255, 255, 255, 0.84);
+  --la-surface-2: rgba(250, 244, 246, 0.78);
+  --la-border: rgba(166, 27, 52, 0.13);
   --la-text: #1d1618;
   --la-muted: #6c5d62;
   --la-accent: #a61b34;
@@ -16,6 +16,9 @@
   --la-sider-hover: rgba(255, 255, 255, 0.10);
   --la-sider-active: rgba(255, 255, 255, 0.18);
   --la-sider-active-border: rgba(255, 255, 255, 0.16);
+  --la-grid-line: rgba(166, 27, 52, 0.055);
+  --la-aurora-a: rgba(190, 24, 60, 0.14);
+  --la-aurora-b: rgba(136, 19, 55, 0.11);
   --la-ok: #15803d;
   --la-ok-bg: #dcfce7;
   --la-warn: #b45309;
@@ -23,14 +26,14 @@
   --la-bad: #be123c;
   --la-bad-bg: #ffe4e6;
   --la-track: #f0e8ea;
-  --la-shadow: 0 1px 2px rgba(29, 22, 24, 0.05);
+  --la-shadow: 0 4px 20px rgba(86, 12, 25, 0.05);
 }
 
 :root.dark {
-  --la-bg: #111011;
-  --la-surface: #191618;
-  --la-surface-2: #211d20;
-  --la-border: #2d2629;
+  --la-bg: #0d0a0c;
+  --la-surface: rgba(24, 19, 22, 0.78);
+  --la-surface-2: rgba(34, 26, 30, 0.76);
+  --la-border: rgba(229, 62, 92, 0.18);
   --la-text: #f3ecee;
   --la-muted: #a6969b;
   --la-accent: #e53e5c;
@@ -44,6 +47,9 @@
   --la-sider-hover: rgba(255, 255, 255, 0.08);
   --la-sider-active: rgba(225, 29, 72, 0.28);
   --la-sider-active-border: rgba(255, 255, 255, 0.12);
+  --la-grid-line: rgba(229, 62, 92, 0.075);
+  --la-aurora-a: rgba(225, 29, 72, 0.22);
+  --la-aurora-b: rgba(159, 18, 57, 0.18);
   --la-ok: #4ade80;
   --la-ok-bg: rgba(34, 197, 94, 0.15);
   --la-warn: #fbbf24;
@@ -51,7 +57,7 @@
   --la-bad: #fb7185;
   --la-bad-bg: rgba(229, 62, 92, 0.2);
   --la-track: #2b2327;
-  --la-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --la-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
 }
 
 * { box-sizing: border-box; }
@@ -67,8 +73,71 @@ a { color: inherit; text-decoration: none; }
 button, input { font: inherit; color: inherit; }
 
 .la-shell {
+  position: relative;
+  z-index: 1;
   display: flex;
   min-height: 100vh;
+}
+
+/* 科技动态背景层（纯 GPU 合成 + 30 FPS 轻量 Canvas） */
+.la-tech-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--la-bg);
+}
+.la-tech-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, var(--la-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--la-grid-line) 1px, transparent 1px);
+  background-size: 36px 36px;
+  mask-image: radial-gradient(ellipse 85% 75% at 60% 35%, #000 35%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 60% 35%, #000 35%, transparent 100%);
+}
+.la-aurora {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(72px);
+  will-change: transform;
+}
+.la-aurora-1 {
+  width: 520px;
+  height: 520px;
+  top: -140px;
+  right: -80px;
+  background: radial-gradient(circle, var(--la-aurora-a) 0%, transparent 70%);
+  animation: la-drift-a 20s ease-in-out infinite alternate;
+}
+.la-aurora-2 {
+  width: 460px;
+  height: 460px;
+  bottom: -150px;
+  left: 180px;
+  background: radial-gradient(circle, var(--la-aurora-b) 0%, transparent 70%);
+  animation: la-drift-b 26s ease-in-out infinite alternate;
+}
+.la-bg-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+@keyframes la-drift-a {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(-48px, 36px, 0) scale(1.08); }
+}
+@keyframes la-drift-b {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(56px, -32px, 0) scale(1.1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .la-aurora { animation: none; }
+  .la-bg-canvas { display: none; }
 }
 
 /* 左侧暗红体系侧边栏 */
@@ -203,6 +272,8 @@ button, input { font: inherit; color: inherit; }
   gap: 12px;
   padding: 0 20px;
   background: var(--la-surface);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--la-border);
 }
 .la-top-left, .la-top-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -279,8 +350,10 @@ button, input { font: inherit; color: inherit; }
 }
 .la-kpi {
   background: var(--la-surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--la-border);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 13px 15px;
   box-shadow: var(--la-shadow);
 }
@@ -291,8 +364,10 @@ button, input { font: inherit; color: inherit; }
 /* 面板与表格 */
 .la-panel {
   background: var(--la-surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--la-border);
-  border-radius: 8px;
+  border-radius: 10px;
   box-shadow: var(--la-shadow);
   overflow: hidden;
 }
@@ -330,14 +405,20 @@ table.la-table {
 }
 .la-card {
   background: var(--la-surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--la-border);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 14px 16px;
   box-shadow: var(--la-shadow);
   cursor: pointer;
-  transition: border-color 0.14s ease, transform 0.14s ease;
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
 }
-.la-card:hover { border-color: var(--la-accent); transform: translateY(-1px); }
+.la-card:hover {
+  border-color: var(--la-accent);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(166, 27, 52, 0.14);
+}
 .la-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .la-card-title { display: flex; align-items: center; gap: 8px; font-weight: 700; min-width: 0; }
 .la-card-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -411,9 +492,12 @@ table.la-table {
 }
 .la-chart-box {
   background: var(--la-surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--la-border);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 14px 16px;
+  box-shadow: var(--la-shadow);
 }
 .la-chart-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
 .la-chart-head strong { font-size: 13.5px; }

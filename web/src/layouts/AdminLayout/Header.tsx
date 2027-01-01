@@ -37,7 +37,7 @@ export const AdminHeader = ({userInfo}: {userInfo: User}) => {
     ];
 
     return (
-        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[#e7e9ee] bg-white px-3 sm:px-4 lg:px-6 dark:border-[#272b33] dark:bg-[#0f1115]">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[#a61b34]/12 bg-white/80 px-3 backdrop-blur-md sm:px-4 lg:px-6 dark:border-[#e53e5c]/18 dark:bg-[#161214]/78">
             <div className="flex min-w-0 items-center gap-2.5 text-sm">
                 <AdminMobileNav/>
                 <span className="text-[#596273] max-sm:hidden dark:text-slate-400">{group}</span>

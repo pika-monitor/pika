@@ -3,7 +3,7 @@
   "id": "liteaudit",
   "name": "LiteAudit 极速暗红",
   "description": "零框架依赖、极致快速访问与低资源占用的监控主题，采用暗红色左侧导航体系，完整支持浅色与深色模式。",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "author": "LiteAudit",
   "homepage": "https://github.com/zonedit",
   "license": "MIT",

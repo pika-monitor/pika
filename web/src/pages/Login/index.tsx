@@ -6,6 +6,7 @@ import {GithubOutlined} from '@ant-design/icons';
 import {Globe, LockKeyhole, UserRound} from 'lucide-react';
 import {getAuthConfig, getGitHubAuthURL, getOIDCAuthURL, login} from '@/api/auth';
 import {useRuntimeConfig} from '@/api/runtime';
+import {TechBackground} from '@/components/TechBackground';
 import {ThemeToggle} from '@/components/ThemeToggle';
 import {saveSession} from '@/lib/session';
 import type {LoginRequest} from '@/types';
@@ -53,9 +54,10 @@ export default function Login() {
     };
 
     return (
-        <div className="relative grid min-h-dvh place-items-center bg-[#f6f7f9] px-4 py-20 dark:bg-[#0f1115]">
-            <div className="absolute right-4 top-4"><ThemeToggle/></div>
-            <main className="w-full max-w-[400px] rounded-xl border border-[#e7e9ee] bg-white p-6 sm:p-9 dark:border-[#272b33] dark:bg-[#171a21]">
+        <div className="relative grid min-h-dvh place-items-center overflow-hidden bg-[#f8f5f6] px-4 py-20 dark:bg-[#0d0a0c]">
+            <TechBackground/>
+            <div className="absolute right-4 top-4 z-10"><ThemeToggle/></div>
+            <main className="relative z-10 w-full max-w-[400px] rounded-xl border border-[#a61b34]/15 bg-white/85 p-6 shadow-lg backdrop-blur-md sm:p-9 dark:border-[#e53e5c]/20 dark:bg-[#191518]/82">
                 <header className="mb-7 text-center">
                     <img className="mx-auto mb-4 size-12 object-contain" src="/api/logo" alt=""
                          onError={event => { event.currentTarget.hidden = true; }}/>

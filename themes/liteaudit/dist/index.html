@@ -17,9 +17,15 @@
       if (resolved === 'dark') document.documentElement.classList.add('dark');
     })();
   </script>
-  <link rel="stylesheet" href="/assets/liteaudit.v2.css">
+  <link rel="stylesheet" href="/assets/liteaudit.v3.css">
 </head>
 <body>
+  <div class="la-tech-bg" aria-hidden="true">
+    <div class="la-tech-grid"></div>
+    <div class="la-aurora la-aurora-1"></div>
+    <div class="la-aurora la-aurora-2"></div>
+    <canvas id="la-bg-canvas" class="la-bg-canvas"></canvas>
+  </div>
   <div id="app" class="la-shell">
     <aside id="la-sider" class="la-sider" aria-label="主导航">
       <div class="la-brand">
@@ -77,6 +83,6 @@
     </div>
   </div>
   <!-- pika:body -->
-  <script defer src="/assets/liteaudit.v2.js"></script>
+  <script defer src="/assets/liteaudit.v3.js"></script>
 </body>
 </html>

@@ -121,3 +121,48 @@ body:has(.admin-layout) {
     min-height: 0;
     overflow: hidden;
 }
+
+/* 科技感动态背景（精密坐标网格 + 勃艮第暗红极光光晕） */
+.tech-bg-grid {
+    background-image:
+        linear-gradient(to right, rgba(166, 27, 52, 0.055) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(166, 27, 52, 0.055) 1px, transparent 1px);
+    background-size: 36px 36px;
+    mask-image: radial-gradient(ellipse 85% 75% at 60% 35%, #000 35%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 85% 75% at 60% 35%, #000 35%, transparent 100%);
+}
+.dark .tech-bg-grid {
+    background-image:
+        linear-gradient(to right, rgba(229, 62, 92, 0.075) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(229, 62, 92, 0.075) 1px, transparent 1px);
+}
+.tech-aurora-a {
+    background: radial-gradient(circle, rgba(190, 24, 60, 0.14) 0%, transparent 70%);
+    will-change: transform;
+    animation: tech-drift-a 20s ease-in-out infinite alternate;
+}
+.tech-aurora-b {
+    background: radial-gradient(circle, rgba(136, 19, 55, 0.11) 0%, transparent 70%);
+    will-change: transform;
+    animation: tech-drift-b 26s ease-in-out infinite alternate;
+}
+.dark .tech-aurora-a {
+    background: radial-gradient(circle, rgba(225, 29, 72, 0.22) 0%, transparent 70%);
+}
+.dark .tech-aurora-b {
+    background: radial-gradient(circle, rgba(159, 18, 57, 0.18) 0%, transparent 70%);
+}
+@keyframes tech-drift-a {
+    0% { transform: translate3d(0, 0, 0) scale(1); }
+    100% { transform: translate3d(-44px, 34px, 0) scale(1.08); }
+}
+@keyframes tech-drift-b {
+    0% { transform: translate3d(0, 0, 0) scale(1); }
+    100% { transform: translate3d(52px, -30px, 0) scale(1.1); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .tech-aurora-a,
+    .tech-aurora-b {
+        animation: none;
+    }
+}

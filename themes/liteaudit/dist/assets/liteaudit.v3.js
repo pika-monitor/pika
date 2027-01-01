@@ -612,8 +612,133 @@
       }
     });
 
+    initTechCanvas();
     refresh();
     startPoll();
+  }
+
+  /* 超轻量科技拓扑粒子脉冲背景（30 FPS 节流 + 后台自动休眠 + 支持 prefers-reduced-motion） */
+  function initTechCanvas() {
+    var canvas = $('la-bg-canvas');
+    if (!canvas || !canvas.getContext) return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    var ctx = canvas.getContext('2d');
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = 0, h = 0;
+    var nodes = [];
+    var pulses = [];
+    var mouse = { x: -9999, y: -9999 };
+    var rafId = null;
+    var lastFrame = 0;
+
+    function resize() {
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      var target = Math.max(20, Math.min(40, Math.floor((w * h) / 42000)));
+      while (nodes.length < target) {
+        nodes.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          vx: (Math.random() - 0.5) * 0.32,
+          vy: (Math.random() - 0.5) * 0.32,
+          r: 1.4 + Math.random() * 1.4,
+        });
+      }
+      if (nodes.length > target) nodes.length = target;
+    }
+
+    function step(now) {
+      rafId = requestAnimationFrame(step);
+      if (now - lastFrame < 33) return; // 30 FPS 节流
+      lastFrame = now;
+
+      var dark = document.documentElement.classList.contains('dark');
+      var lineRGB = dark ? '229,62,92' : '166,27,52';
+      var dotRGB = dark ? '253,164,175' : '159,18,57';
+      var linkDist = 148;
+
+      ctx.clearRect(0, 0, w, h);
+
+      for (var i = 0; i < nodes.length; i++) {
+        var n = nodes[i];
+        n.x += n.vx;
+        n.y += n.vy;
+        if (n.x < 0 || n.x > w) n.vx *= -1;
+        if (n.y < 0 || n.y > h) n.vy *= -1;
+
+        for (var j = i + 1; j < nodes.length; j++) {
+          var m = nodes[j];
+          var dx = n.x - m.x, dy = n.y - m.y;
+          var dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist < linkDist) {
+            var alpha = (1 - dist / linkDist) * (dark ? 0.24 : 0.14);
+            ctx.strokeStyle = 'rgba(' + lineRGB + ',' + alpha.toFixed(3) + ')';
+            ctx.lineWidth = 0.9;
+            ctx.beginPath();
+            ctx.moveTo(n.x, n.y);
+            ctx.lineTo(m.x, m.y);
+            ctx.stroke();
+
+            if (pulses.length < 7 && Math.random() < 0.0018) {
+              pulses.push({ a: n, b: m, t: 0, speed: 0.025 + Math.random() * 0.02 });
+            }
+          }
+        }
+
+        // 鼠标柔和磁吸连线
+        var mdx = n.x - mouse.x, mdy = n.y - mouse.y;
+        var mdist = Math.sqrt(mdx * mdx + mdy * mdy);
+        if (mdist < 170) {
+          var malpha = (1 - mdist / 170) * (dark ? 0.36 : 0.22);
+          ctx.strokeStyle = 'rgba(' + lineRGB + ',' + malpha.toFixed(3) + ')';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(n.x, n.y);
+          ctx.lineTo(mouse.x, mouse.y);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = 'rgba(' + dotRGB + ',' + (dark ? 0.55 : 0.38) + ')';
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 绘制沿连线传输的数据脉冲光点
+      for (var k = pulses.length - 1; k >= 0; k--) {
+        var p = pulses[k];
+        p.t += p.speed;
+        if (p.t >= 1) { pulses.splice(k, 1); continue; }
+        var px = p.a.x + (p.b.x - p.a.x) * p.t;
+        var py = p.a.y + (p.b.y - p.a.y) * p.t;
+        ctx.fillStyle = 'rgba(' + dotRGB + ',' + (dark ? 0.9 : 0.72) + ')';
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function startAnim() {
+      if (!rafId && !document.hidden) rafId = requestAnimationFrame(step);
+    }
+    function stopAnim() {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    }
+
+    window.addEventListener('resize', resize);
+    window.addEventListener('mousemove', function (e) { mouse.x = e.clientX; mouse.y = e.clientY; }, { passive: true });
+    window.addEventListener('mouseleave', function () { mouse.x = -9999; mouse.y = -9999; });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) stopAnim();
+      else startAnim();
+    });
+
+    resize();
+    startAnim();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
