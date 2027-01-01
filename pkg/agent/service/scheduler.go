@@ -18,17 +18,22 @@ const collectorBaseInterval = 1 * time.Second
 // slowCollectorThreshold 单个采集器耗时超过此阈值时打印慢日志
 const slowCollectorThreshold = 1500 * time.Millisecond
 
+// collectorStuckLogInterval 采集器持续阻塞时的告警日志节流间隔
+const collectorStuckLogInterval = 1 * time.Minute
+
 // collectFn 单个采集器的采集函数签名
 type collectFn func() (protocol.MetricSample, error)
 
 // collectorSpec 描述一个周期性采集器
 type collectorSpec struct {
-	name     string
-	required bool // required=true 时采集失败计入错误；GPU/温度等可选项为 false
-	interval time.Duration
-	fn       collectFn
-	running  atomic.Bool
-	nextDue  time.Time
+	name         string
+	required     bool // required=true 时采集失败计入错误；GPU/温度等可选项为 false
+	interval     time.Duration
+	fn           collectFn
+	running      atomic.Bool
+	startedAt    atomic.Int64 // UnixNano，0 表示未在运行
+	lastStuckLog atomic.Int64 // UnixNano，告警节流
+	nextDue      time.Time
 }
 
 // metricsScheduler 按到期时间调度并行采集，封装到期判定、并发执行、错误分类
@@ -60,6 +65,73 @@ type collectResult struct {
 	required bool
 	sample   protocol.MetricSample
 	err      error
+}
+
+// dispatch 非阻塞调度本 tick 到期的采集器：每个采集器独立运行并实时回调 onSample，
+// 单个慢采集器（如磁盘/NFS 卡顿、GPU/温度查询阻塞）不会阻塞高频核心指标的采集与上报。
+func (s *metricsScheduler) dispatch(now time.Time, onSample func(protocol.MetricSample)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for i := range s.collectors {
+		c := &s.collectors[i]
+		if c.interval <= 0 || now.Before(c.nextDue) {
+			continue
+		}
+		if !c.running.CompareAndSwap(false, true) {
+			if started := c.startedAt.Load(); started > 0 {
+				elapsed := time.Since(time.Unix(0, started))
+				if elapsed >= agentCollectTimeout {
+					lastLog := c.lastStuckLog.Load()
+					if lastLog == 0 || time.Since(time.Unix(0, lastLog)) >= collectorStuckLogInterval {
+						c.lastStuckLog.Store(time.Now().UnixNano())
+						slog.Warn("采集器长时间未完成，跳过本周期（不影响其他指标上报）",
+							"collector", c.name, "elapsed", elapsed.Round(time.Millisecond))
+					}
+				}
+			}
+			continue
+		}
+		if c.nextDue.IsZero() {
+			c.nextDue = now.Add(c.interval)
+		} else {
+			missed := now.Sub(c.nextDue) / c.interval
+			c.nextDue = c.nextDue.Add((missed + 1) * c.interval)
+		}
+
+		c.startedAt.Store(time.Now().UnixNano())
+		go func(spec *collectorSpec) {
+			defer func() {
+				spec.startedAt.Store(0)
+				spec.running.Store(false)
+			}()
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("采集器 panic", "collector", spec.name, "panic", r)
+				}
+			}()
+
+			start := time.Now()
+			sample, err := spec.fn()
+			if d := time.Since(start); d > slowCollectorThreshold {
+				slog.Info("采集耗时较长", "collector", spec.name, "duration", d.Round(time.Millisecond))
+			}
+			if err != nil {
+				if errors.Is(err, collector.ErrNoData) {
+					return
+				}
+				if spec.required {
+					slog.Warn("采集指标失败", "collector", spec.name, "error", err)
+				} else {
+					slog.Info("采集可选指标失败", "collector", spec.name, "error", err)
+				}
+				return
+			}
+			if onSample != nil {
+				onSample(sample)
+			}
+		}(c)
+	}
 }
 
 // collect 按实际时间执行到期的采集器，错过的周期不补跑。

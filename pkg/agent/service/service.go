@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/kardianos/service"
 	"github.com/pika-monitor/pika/pkg/agent"
@@ -37,7 +38,7 @@ func configureICMP() {
 }
 
 // startAgent 启动 Agent 和自动更新（抽取通用逻辑）
-func startAgent(ctx context.Context, cfg *config.Config) *Agent {
+func startAgent(ctx context.Context, cancel context.CancelFunc, cfg *config.Config) *Agent {
 	if err := cleanupLegacyMetricsBuffer(); err != nil {
 		slog.Warn("failed to clean legacy metrics buffer", "error", err)
 	}
@@ -51,14 +52,26 @@ func startAgent(ctx context.Context, cfg *config.Config) *Agent {
 		if err != nil {
 			slog.Warn("创建更新器失败", "error", err)
 		} else {
+			upd.SetBeforeRestart(func() {
+				if cancel != nil {
+					cancel()
+				}
+				a.Stop()
+				// 留出短暂时间让 runOnce 发送 WebSocket Close 帧
+				time.Sleep(300 * time.Millisecond)
+			})
 			go upd.Start(ctx)
 		}
 	}
 
-	// 在后台启动 Agent
+	// 在后台启动 Agent；若非主动取消却意外退出，直接非零退出交给服务管理器拉起，防止假在线
 	go func() {
 		if err := a.Start(ctx); err != nil {
-			slog.Warn("探针运行出错", "error", err)
+			slog.Error("探针运行出错", "error", err)
+		}
+		if ctx.Err() == nil {
+			slog.Error("探针主循环意外退出，进程即将退出以触发服务重启")
+			os.Exit(1)
 		}
 	}()
 
@@ -86,7 +99,7 @@ func (p *program) Start(s service.Service) error {
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 
 	// 启动 Agent
-	p.agent = startAgent(p.ctx, p.cfg)
+	p.agent = startAgent(p.ctx, p.cancel, p.cfg)
 
 	return nil
 }
@@ -117,12 +130,14 @@ type ServiceManager struct {
 const systemdScript = `[Unit]
 Description={{Description}}
 ConditionFileIsExecutable={{Path | cmdEscape}}
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=10
 {{range Dependencies}}{{.}}
 {{end}}
 
 [Service]
-StartLimitInterval=5
-StartLimitBurst=10
 ExecStart={{Path | cmdEscape}}{{range Arguments}} {{. | cmd}}{{end}}
 {{if ChRoot}}RootDirectory={{ChRoot | cmd}}
 {{end}}{{if WorkingDirectory}}WorkingDirectory={{WorkingDirectory | cmdEscape}}
@@ -134,7 +149,8 @@ StandardError=file:{{LogDirectory}}/{{Name}}.err
 {{end}}{{if LimitNOFILE}}LimitNOFILE={{LimitNOFILE}}
 {{end}}{{if Restart}}Restart={{Restart}}
 {{end}}{{if SuccessExitStatus}}SuccessExitStatus={{SuccessExitStatus}}
-{{end}}RestartSec=5
+{{end}}RestartForceExitStatus=42
+RestartSec=5
 EnvironmentFile=-/etc/sysconfig/{{Name}}
 
 {{range EnvVars}}{{.}}
@@ -307,7 +323,7 @@ func (m *ServiceManager) Run() error {
 	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
 
 	// 启动 Agent
-	a := startAgent(ctx, m.cfg)
+	a := startAgent(ctx, cancel, m.cfg)
 
 	// 等待中断信号
 	<-interrupt

@@ -102,3 +102,57 @@ func TestSchedulerReleasesCollectorAfterPanic(t *testing.T) {
 		}
 	}
 }
+
+func TestSchedulerDispatchDoesNotBlockFastCollector(t *testing.T) {
+	slowStarted := make(chan struct{})
+	slowRelease := make(chan struct{})
+	defer close(slowRelease)
+
+	var fastCount atomic.Int32
+	fastDone := make(chan struct{}, 4)
+
+	scheduler := &metricsScheduler{collectors: []collectorSpec{
+		{
+			name: "slow_disk", required: true, interval: time.Second,
+			fn: func() (protocol.MetricSample, error) {
+				select {
+				case <-slowStarted:
+				default:
+					close(slowStarted)
+				}
+				<-slowRelease
+				return protocol.MetricSample{Type: protocol.MetricTypeDisk}, nil
+			},
+		},
+		{
+			name: "fast_cpu", required: true, interval: time.Second,
+			fn: func() (protocol.MetricSample, error) {
+				fastCount.Add(1)
+				return protocol.MetricSample{Type: protocol.MetricTypeCPU}, nil
+			},
+		},
+	}}
+
+	onSample := func(sample protocol.MetricSample) {
+		if sample.Type == protocol.MetricTypeCPU {
+			fastDone <- struct{}{}
+		}
+	}
+
+	now := time.Unix(100, 0)
+	scheduler.dispatch(now, onSample)
+	<-slowStarted
+	<-fastDone
+
+	// 即使 slow_disk 仍在阻塞，下一个周期 fast_cpu 仍必须立刻触发完成
+	scheduler.dispatch(now.Add(time.Second), onSample)
+	select {
+	case <-fastDone:
+	case <-time.After(time.Second):
+		t.Fatal("fast collector was blocked by slow collector")
+	}
+
+	if fastCount.Load() != 2 {
+		t.Fatalf("fastCount = %d, want 2", fastCount.Load())
+	}
+}

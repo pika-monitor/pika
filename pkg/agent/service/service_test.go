@@ -52,6 +52,16 @@ func TestSystemdScriptUsesSupportedTemplateKeys(t *testing.T) {
 	if !strings.Contains(systemdScript, "RestartSec=5") {
 		t.Error("systemd template must keep RestartSec=5")
 	}
+	for _, wantLine := range []string{
+		"After=network-online.target",
+		"Wants=network-online.target",
+		"StartLimitIntervalSec=60",
+		"RestartForceExitStatus=42",
+	} {
+		if !strings.Contains(systemdScript, wantLine) {
+			t.Errorf("systemd template missing %q", wantLine)
+		}
+	}
 }
 
 func TestWindowsServiceRecoveryOptions(t *testing.T) {

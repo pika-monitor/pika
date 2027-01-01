@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pika-monitor/pika/internal/protocol"
@@ -96,6 +97,8 @@ type Agent struct {
 	outbox           *outbox
 	tamperProtector  *tamper.Protector
 	sshMonitor       *sshmonitor.Monitor
+	sentBatches      atomic.Uint64
+	failedBatches    atomic.Uint64
 }
 
 // New 创建 Agent 实例
@@ -125,6 +128,7 @@ func (a *Agent) Start(ctx context.Context) error {
 	// 断线和退避期间仍持续写入 outbox，避免上游小缓冲区溢出丢事件。
 	go a.tamperEventLoop(ctx)
 	go a.sshLoginEventLoop(ctx)
+	go a.healthLogLoop(ctx)
 
 	// 启动探针主循环
 	b := &backoff.Backoff{
@@ -149,22 +153,20 @@ func (a *Agent) Start(ctx context.Context) error {
 			return nil
 		}
 
-		// 连接建立失败或注册失败（使用 backoff）
+		// 连接建立失败、注册失败或意外退出时均按 backoff 重连，避免静默退出成为假在线进程
+		retryAfter := b.Duration()
 		if err != nil {
-			retryAfter := b.Duration()
 			slog.Warn("探针运行出错，将在后重试", "error", err, "retryAfter", retryAfter)
-
-			select {
-			case <-time.After(retryAfter):
-				continue
-			case <-ctx.Done():
-				return nil
-			}
+		} else {
+			slog.Warn("连接意外结束，将在后重连", "retryAfter", retryAfter)
 		}
 
-		// 理论上不会到这里
-		slog.Info("连接意外结束")
-		return nil
+		select {
+		case <-time.After(retryAfter):
+			continue
+		case <-ctx.Done():
+			return nil
+		}
 	}
 }
 
@@ -211,12 +213,12 @@ func (a *Agent) runOnce(ctx context.Context, onRegistered func()) error {
 		return rawConn.SetReadDeadline(time.Now().Add(agentPongWait))
 	})
 
-	// 设置 Ping 处理器，自动响应服务端的 Ping
+	// 设置 Ping 处理器，自动响应服务端的 Ping（统一经过 safeConn 锁）
 	rawConn.SetPingHandler(func(appData string) error {
 		if err := rawConn.SetReadDeadline(time.Now().Add(agentPongWait)); err != nil {
 			return err
 		}
-		return rawConn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(agentWriteWait))
+		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(agentWriteWait))
 	})
 
 	// 发送注册消息
@@ -562,7 +564,7 @@ func (a *Agent) getCollectorManager() *collector.Manager {
 const metricsSendInterval = 1 * time.Second
 
 // collectLoop 指标采集循环：只采集写快照，不关心连接状态。
-// 断线期间采集持续运行，避免重连后数据出现空洞。
+// 使用非阻塞调度，单个慢采集器不会阻塞高频核心指标采集。
 func (a *Agent) collectLoop(ctx context.Context) {
 	manager := a.getCollectorManager()
 	if manager == nil {
@@ -575,38 +577,45 @@ func (a *Agent) collectLoop(ctx context.Context) {
 	ticker := time.NewTicker(collectorBaseInterval)
 	defer ticker.Stop()
 
+	onSample := func(sample protocol.MetricSample) {
+		a.metricsStore.put([]protocol.MetricSample{sample})
+	}
+
+	// 启动后立即触发首轮采集
+	scheduler.dispatch(time.Now(), onSample)
+
 	for {
 		select {
 		case <-ticker.C:
-			a.collectOnce(scheduler, time.Now())
+			scheduler.dispatch(time.Now(), onSample)
 		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-// collectOnce 在超时保护下采集本 tick 到期的指标并写入快照存储。
-func (a *Agent) collectOnce(scheduler *metricsScheduler, now time.Time) {
-	type collectionResult struct {
-		samples  []protocol.MetricSample
-		hasError bool
-	}
-	done := make(chan collectionResult, 1)
-	go func() {
-		samples, hasError := scheduler.collect(now)
-		done <- collectionResult{samples: samples, hasError: hasError}
-	}()
+const healthLogInterval = 10 * time.Minute
 
-	select {
-	case result := <-done:
-		if len(result.samples) > 0 {
-			a.metricsStore.put(result.samples)
+// healthLogLoop 定期输出探针健康与上报摘要日志，便于定位断流或队列积压问题。
+func (a *Agent) healthLogLoop(ctx context.Context) {
+	ticker := time.NewTicker(healthLogInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			pending, acked, dropped := a.outbox.stats()
+			slog.Info("探针运行健康摘要",
+				"connected", a.getActiveConn() != nil,
+				"sentBatches", a.sentBatches.Load(),
+				"failedBatches", a.failedBatches.Load(),
+				"outboxPending", pending,
+				"outboxAcked", acked,
+				"outboxDropped", dropped,
+			)
+		case <-ctx.Done():
+			return
 		}
-		if result.hasError {
-			slog.Warn("部分指标采集失败")
-		}
-	case <-time.After(agentCollectTimeout):
-		slog.Warn("数据采集超时", "timeout", agentCollectTimeout)
 	}
 }
 
@@ -641,6 +650,7 @@ func (a *Agent) sendMetricsOnce() {
 		Type: protocol.MessageTypeMetrics,
 		Data: protocol.MetricsBatch{Samples: samples},
 	}); err != nil {
+		a.failedBatches.Add(1)
 		slog.Warn("发送指标 batch 失败", "error", err)
 		// 写失败说明连接已不可用，主动断开让读循环立刻触发重连；
 		// 未确认样本由 metricsStore 在重连后重发（latest-wins）
@@ -648,6 +658,7 @@ func (a *Agent) sendMetricsOnce() {
 		return
 	}
 
+	a.sentBatches.Add(1)
 	a.metricsStore.ack(cursor)
 }
 
