@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>LiteAudit Monitor</title>
+  <meta name="description" content="LiteAudit 极速服务器监控面板">
+  <link rel="icon" href="/api/logo">
+  <!-- pika:head -->
+  <script>
+    (function () {
+      var saved = localStorage.getItem('colorMode') || localStorage.getItem('theme');
+      var fallback = (window.PikaRuntime && window.PikaRuntime.system && window.PikaRuntime.system.defaultColorMode) || 'system';
+      var mode = (saved === 'light' || saved === 'dark' || saved === 'system') ? saved : (saved === 'auto' ? 'system' : fallback);
+      var resolved = mode === 'system' ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : mode;
+      document.documentElement.dataset.colorMode = resolved;
+      if (resolved === 'dark') document.documentElement.classList.add('dark');
+    })();
+  </script>
+  <link rel="stylesheet" href="/assets/liteaudit.v2.css">
+</head>
+<body>
+  <div id="app" class="la-shell">
+    <aside id="la-sider" class="la-sider" aria-label="主导航">
+      <div class="la-brand">
+        <img id="la-logo" class="la-logo" src="/api/logo" alt="" onerror="this.style.display='none'">
+        <div class="la-brand-text">
+          <strong id="la-title">LiteAudit</strong>
+          <span class="la-badge">FAST</span>
+        </div>
+      </div>
+      <nav class="la-nav">
+        <div class="la-nav-group">监控视图</div>
+        <a href="/" data-route="/" class="la-nav-item" id="nav-servers">
+          <span class="la-icon" aria-hidden="true">◉</span>
+          <span>节点监控</span>
+          <span class="la-pill" id="nav-servers-count">0</span>
+        </a>
+        <a href="/monitors" data-route="/monitors" class="la-nav-item" id="nav-monitors">
+          <span class="la-icon" aria-hidden="true">⚡</span>
+          <span>服务监控</span>
+          <span class="la-pill" id="nav-monitors-count">0</span>
+        </a>
+        <div class="la-nav-group">标签筛选</div>
+        <div id="la-tag-list" class="la-tag-list"></div>
+      </nav>
+      <div class="la-sider-footer">
+        <button type="button" id="la-theme-btn" class="la-foot-btn" title="切换明暗模式">
+          <span id="la-theme-icon">◐</span>
+          <span id="la-theme-label">深色模式</span>
+        </button>
+        <a href="/admin" class="la-foot-btn">
+          <span>⚙</span>
+          <span>管理后台</span>
+        </a>
+      </div>
+    </aside>
+    <div id="la-backdrop" class="la-backdrop" hidden></div>
+    <div class="la-main-wrap">
+      <header class="la-topbar">
+        <div class="la-top-left">
+          <button type="button" id="la-menu-btn" class="la-icon-btn la-mobile-only" aria-label="打开菜单">☰</button>
+          <h1 id="la-page-title" class="la-page-title">节点监控</h1>
+          <span id="la-live-dot" class="la-live-tag" title="实时轮询状态">● 实时</span>
+        </div>
+        <div class="la-top-right">
+          <input id="la-search" class="la-search" type="search" placeholder="搜索节点或标签…" aria-label="搜索">
+          <div class="la-view-switch" id="la-view-switch">
+            <button type="button" data-view="table" class="la-seg active" title="紧凑表格视图">列表</button>
+            <button type="button" data-view="cards" class="la-seg" title="卡片视图">卡片</button>
+          </div>
+          <button type="button" id="la-refresh-btn" class="la-icon-btn" title="立即刷新">↻</button>
+        </div>
+      </header>
+      <main id="la-content" class="la-content"></main>
+      <footer id="la-footer" class="la-footer"></footer>
+    </div>
+  </div>
+  <!-- pika:body -->
+  <script defer src="/assets/liteaudit.v1.js"></script>
+</body>
+</html>

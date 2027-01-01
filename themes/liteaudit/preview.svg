@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" fill="none">
+  <defs>
+    <linearGradient id="sider" x1="0" y1="0" x2="0" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#781224"/>
+      <stop offset="100%" stop-color="#560C19"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#A61B34"/>
+      <stop offset="100%" stop-color="#E53E5C"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" rx="10" fill="#F8F5F6"/>
+  <rect width="152" height="360" rx="10" fill="url(#sider)"/>
+  <rect x="142" width="10" height="360" fill="url(#sider)"/>
+  <circle cx="30" cy="30" r="9" fill="#E11D48"/>
+  <rect x="46" y="24" width="76" height="12" rx="4" fill="#FDECEF"/>
+  <rect x="16" y="64" width="120" height="28" rx="6" fill="#7F1D2C"/>
+  <rect x="28" y="74" width="66" height="8" rx="3" fill="#FFF1F2"/>
+  <rect x="28" y="108" width="58" height="8" rx="3" fill="#E2A8B2" opacity="0.7"/>
+  <rect x="28" y="136" width="48" height="8" rx="3" fill="#E2A8B2" opacity="0.5"/>
+  <rect x="28" y="160" width="62" height="8" rx="3" fill="#E2A8B2" opacity="0.5"/>
+  <rect x="16" y="314" width="120" height="26" rx="6" fill="#FFFFFF" opacity="0.08"/>
+  <rect x="30" y="324" width="60" height="6" rx="3" fill="#F8D7DC" opacity="0.8"/>
+
+  <rect x="172" y="20" width="104" height="58" rx="8" fill="#FFFFFF" stroke="#EADFE2"/>
+  <rect x="184" y="32" width="40" height="7" rx="3" fill="#9A858A"/>
+  <rect x="184" y="48" width="64" height="16" rx="4" fill="#3B0D14"/>
+
+  <rect x="288" y="20" width="104" height="58" rx="8" fill="#FFFFFF" stroke="#EADFE2"/>
+  <rect x="300" y="32" width="46" height="7" rx="3" fill="#9A858A"/>
+  <rect x="300" y="48" width="58" height="16" rx="4" fill="#15803D"/>
+
+  <rect x="404" y="20" width="104" height="58" rx="8" fill="#FFFFFF" stroke="#EADFE2"/>
+  <rect x="416" y="32" width="42" height="7" rx="3" fill="#9A858A"/>
+  <rect x="416" y="48" width="66" height="16" rx="4" fill="#9F1239"/>
+
+  <rect x="520" y="20" width="100" height="58" rx="8" fill="#FFFFFF" stroke="#EADFE2"/>
+  <rect x="532" y="32" width="48" height="7" rx="3" fill="#9A858A"/>
+  <rect x="532" y="48" width="56" height="16" rx="4" fill="#1F2937"/>
+
+  <rect x="172" y="94" width="448" height="246" rx="8" fill="#FFFFFF" stroke="#EADFE2"/>
+  <rect x="188" y="112" width="416" height="24" rx="4" fill="#FAF5F6"/>
+  <rect x="198" y="121" width="54" height="6" rx="3" fill="#887277"/>
+  <rect x="320" y="121" width="42" height="6" rx="3" fill="#887277"/>
+  <rect x="440" y="121" width="46" height="6" rx="3" fill="#887277"/>
+  <rect x="546" y="121" width="42" height="6" rx="3" fill="#887277"/>
+
+  <circle cx="200" cy="162" r="4" fill="#16A34A"/>
+  <rect x="212" y="158" width="84" height="8" rx="3" fill="#1F1618"/>
+  <rect x="320" y="158" width="90" height="8" rx="4" fill="#F1E7E9"/>
+  <rect x="320" y="158" width="38" height="8" rx="4" fill="url(#bar)"/>
+  <rect x="440" y="158" width="80" height="8" rx="4" fill="#F1E7E9"/>
+  <rect x="440" y="158" width="48" height="8" rx="4" fill="#9F1239"/>
+  <rect x="546" y="158" width="48" height="8" rx="3" fill="#5F4D51"/>
+
+  <circle cx="200" cy="204" r="4" fill="#16A34A"/>
+  <rect x="212" y="200" width="76" height="8" rx="3" fill="#1F1618"/>
+  <rect x="320" y="200" width="90" height="8" rx="4" fill="#F1E7E9"/>
+  <rect x="320" y="200" width="62" height="8" rx="4" fill="url(#bar)"/>
+  <rect x="440" y="200" width="80" height="8" rx="4" fill="#F1E7E9"/>
+  <rect x="440" y="200" width="36" height="8" rx="4" fill="#9F1239"/>
+  <rect x="546" y="200" width="48" height="8" rx="3" fill="#5F4D51"/>
+
+  <circle cx="200" cy="246" r="4" fill="#16A34A"/>
+  <rect x="212" y="242" width="92" height="8" rx="3" fill="#1F1618"/>
+  <rect x="320" y="242" width="90" height="8" rx="4" fill="#F1E7E9"/>
+  <rect x="320" y="242" width="24" height="8" rx="4" fill="url(#bar)"/>
+  <rect x="440" y="242" width="80" height="8" rx="4" fill="#F1E7E9"/>
+  <rect x="440" y="242" width="52" height="8" rx="4" fill="#9F1239"/>
+  <rect x="546" y="242" width="48" height="8" rx="3" fill="#5F4D51"/>
+
+  <polyline points="196,312 240,298 286,304 330,286 376,294 420,278 468,284 516,274 564,282 598,270" stroke="#9F1239" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
