@@ -309,7 +309,7 @@
   function renderMonitorList() {
     $('la-page-title').textContent = '服务监控';
     $('la-search').style.display = '';
-    $('la-view-switch').style.display = 'none';
+    $('la-view-switch').style.display = '';
 
     var q = state.query.trim().toLowerCase();
     var list = state.monitors.filter(function (m) {
@@ -332,6 +332,35 @@
 
     if (!list.length) {
       $('la-content').innerHTML = kpis + '<div class="la-panel"><div class="la-empty">暂无公开的服务监控项</div></div>';
+      return;
+    }
+
+    if (state.view === 'cards') {
+      var cards = list.map(function (m) {
+        var st = m.status === 'up' ? 'up' : (m.status === 'down' ? 'down' : 'unknown');
+        var stText = st === 'up' ? '正常' : (st === 'down' ? '异常' : '未知');
+        var cert = m.certDaysLeft > 0 ? (m.certDaysLeft + ' 天') : '-';
+        var pts = state.sparklines[m.id] || [];
+        var nodeText = m.agentStats ? (m.agentStats.up + '/' + m.agentCount) : String(m.agentCount || 0);
+        return '<article class="la-card" data-open-monitor="' + esc(m.id) + '">'
+          + '<div class="la-card-head">'
+          + '<div class="la-card-title"><span class="la-dot ' + st + '"></span><span>' + esc(m.name) + '</span></div>'
+          + '<span class="la-status-pill ' + st + '">' + stText + '</span>'
+          + '</div>'
+          + '<div class="la-muted la-mono" style="margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
+          + esc((m.type || '').toUpperCase()) + (m.showTargetPublic && m.target ? ' · ' + esc(m.target) : '')
+          + '</div>'
+          + '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px">'
+          + '<div><div class="la-muted">平均延迟</div><div class="la-mono" style="font-size:17px;font-weight:700">' + (m.responseTime ? m.responseTime + ' ms' : '-') + '</div></div>'
+          + '<div>' + renderSparkline(pts) + '</div>'
+          + '</div>'
+          + '<div style="display:flex;justify-content:space-between;padding-top:8px;border-top:1px solid var(--la-border)" class="la-mono la-muted">'
+          + '<span>节点 ' + esc(nodeText) + '</span>'
+          + '<span>证书 ' + esc(cert) + '</span>'
+          + '</div>'
+          + '</article>';
+      }).join('');
+      $('la-content').innerHTML = kpis + '<section class="la-grid">' + cards + '</section>';
       return;
     }
 
@@ -546,7 +575,8 @@
         Array.prototype.forEach.call($('la-view-switch').querySelectorAll('.la-seg'), function (b) {
           b.classList.toggle('active', b.dataset.view === state.view);
         });
-        renderServerList();
+        if (state.route === '/monitors') renderMonitorList();
+        else renderServerList();
         return;
       }
       var rangeEl = e.target.closest('[data-range]');
