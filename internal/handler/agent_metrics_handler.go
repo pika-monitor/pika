@@ -149,20 +149,23 @@ func (h *AgentHandler) GetLatestMetrics(c *echo.Context) error {
 	if !ok {
 		return orz.NewError(404, "探针最新指标不存在")
 	}
-	// metrics 已经是独立 snapshot，未登录时直接在副本上抹掉敏感字段即可
+	// metrics 已经是独立 snapshot，未登录时在副本上深拷贝脱敏敏感拓扑字段
 	if !isAuthenticated {
-		metrics.NetworkInterfaces = nil
+		sanitizePublicLatestMetrics(metrics)
 	}
 	return orz.Ok(c, metrics)
 }
 
-// GetAvailableNetworkInterfaces 获取探针的可用网卡列表（公开接口，已登录返回全部，未登录返回公开可见）
+// GetAvailableNetworkInterfaces 获取探针的可用网卡列表（仅已认证用户可访问，避免匿名泄露内网/VPN 网卡名）
 func (h *AgentHandler) GetAvailableNetworkInterfaces(c *echo.Context) error {
+	if !utils.IsAuthenticated(c) {
+		return orz.NewError(401, "未认证")
+	}
 	shortID := c.Param("id")
 	ctx := c.Request().Context()
 
 	// 验证探针访问权限并获取完整探针信息
-	agent, err := h.agentService.GetAgentByAuth(ctx, shortID, utils.IsAuthenticated(c))
+	agent, err := h.agentService.GetAgentByAuth(ctx, shortID, true)
 	if err != nil {
 		return err
 	}

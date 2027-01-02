@@ -5,7 +5,9 @@ import (
 
 	"github.com/go-orz/orz"
 	"github.com/labstack/echo/v5"
+	"github.com/pika-monitor/pika/internal/metric"
 	"github.com/pika-monitor/pika/internal/models"
+	"github.com/pika-monitor/pika/internal/protocol"
 	"github.com/pika-monitor/pika/internal/utils"
 	"gorm.io/datatypes"
 )
@@ -99,12 +101,40 @@ func (h *AgentHandler) buildAgentListItem(agent models.Agent, isAuthenticated bo
 	metrics, ok := h.metricService.GetLatestMetrics(agent.ID)
 	if ok && metrics != nil {
 		if !isAuthenticated {
-			metrics.NetworkInterfaces = nil
+			sanitizePublicLatestMetrics(metrics)
 		}
 		item["metrics"] = metrics
 	}
 
 	return item
+}
+
+// sanitizePublicLatestMetrics 对未认证访客脱敏最新指标副本中的内部基础设施拓扑信息。
+// Snapshot 内部的指针/切片与缓存共享，因此必须先拷贝再清空字段，避免污染已认证视角。
+func sanitizePublicLatestMetrics(metrics *metric.LatestMetrics) {
+	if metrics == nil {
+		return
+	}
+	metrics.NetworkInterfaces = nil
+	metrics.NetworkConnection = nil
+	if metrics.Host != nil {
+		hostCopy := *metrics.Host
+		hostCopy.Hostname = ""
+		hostCopy.KernelVersion = ""
+		hostCopy.VirtualizationSystem = ""
+		hostCopy.VirtualizationRole = ""
+		metrics.Host = &hostCopy
+	}
+	if len(metrics.Monitors) > 0 {
+		sanitized := make([]protocol.MonitorData, len(metrics.Monitors))
+		copy(sanitized, metrics.Monitors)
+		for i := range sanitized {
+			sanitized[i].Target = ""
+			sanitized[i].Error = ""
+			sanitized[i].Message = ""
+		}
+		metrics.Monitors = sanitized
+	}
 }
 
 // GetTags 获取所有探针的标签
