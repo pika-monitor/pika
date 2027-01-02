@@ -62,6 +62,7 @@ func TestPasskeyAdminRoutesRejectAPIKeyAndRequireRecentAuth(t *testing.T) {
 	passkeyGroup.Use(JWTAuthMiddleware(accHandler))
 	passkeyGroup.GET("", pkHandler.List)
 	passkeyGroup.POST("/register/begin", pkHandler.BeginRegister)
+	passkeyGroup.PUT("/:id", pkHandler.Rename)
 	passkeyGroup.DELETE("/:id", pkHandler.Delete)
 
 	// 1. 创建一个有效的 Admin API Key，确认无法访问任何 Passkey 管理接口
@@ -141,5 +142,47 @@ func TestPasskeyAdminRoutesRejectAPIKeyAndRequireRecentAuth(t *testing.T) {
 	e.ServeHTTP(recBeginFresh, reqBeginFresh)
 	if recBeginFresh.Code != http.StatusOK {
 		t.Fatalf("POST /register/begin with fresh JWT: status=%d, want 200, body=%s", recBeginFresh.Code, recBeginFresh.Body.String())
+	}
+
+	// 4. 升级前缺少 AuthSource 或未知 AuthSource 的旧 JWT 必须被所有 Passkey 管理路由拒绝（401）
+	makeJWTWithSource := func(src string) string {
+		claims := &service.JWTClaims{
+			UserID:     "admin",
+			Username:   "admin",
+			AuthSource: src,
+			RegisteredClaims: jwt.RegisteredClaims{
+				ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+				IssuedAt:  jwt.NewNumericDate(time.Now()),
+				NotBefore: jwt.NewNumericDate(time.Now()),
+				Issuer:    "pika",
+				Subject:   "admin",
+			},
+		}
+		tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(jwtSecret))
+		if err != nil {
+			t.Fatalf("sign jwt: %v", err)
+		}
+		return tok
+	}
+
+	for _, badSource := range []string{"", "legacy-unknown"} {
+		badTok := makeJWTWithSource(badSource)
+		for _, tc := range []struct {
+			method string
+			path   string
+		}{
+			{http.MethodGet, "/api/admin/passkeys"},
+			{http.MethodPut, "/api/admin/passkeys/some-id"},
+			{http.MethodPost, "/api/admin/passkeys/register/begin"},
+			{http.MethodDelete, "/api/admin/passkeys/some-id"},
+		} {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer "+badTok)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("authSource=%q %s %s: status=%d, want 401", badSource, tc.method, tc.path, rec.Code)
+			}
+		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -483,5 +484,115 @@ func TestPasskeyService_SessionCapacityLimit(t *testing.T) {
 	}
 	if _, err := svc.saveSession(&passkeySession{}); err == nil {
 		t.Fatalf("expected session store to reject when capacity is full")
+	}
+}
+
+func TestPasskeyService_InvalidExplicitOriginErrors(t *testing.T) {
+	svc, _ := newTestPasskeyService(t, &config.AppConfig{
+		Passkey: &config.PasskeyConfig{
+			RPOrigins: []string{"not-a-valid-origin"},
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "http://localhost:1889/api/admin/passkeys/register/begin", nil)
+	if _, _, _, err := svc.resolveWebAuthn(req); err == nil {
+		t.Fatalf("expected explicit invalid RPOrigins to return error instead of falling back")
+	}
+}
+
+func TestPasskeyService_OIDCDefaultDeniedAndSingleUserRevocation(t *testing.T) {
+	ctx := context.Background()
+	logger := zap.NewNop()
+	db := newTestPasskeyDB(t)
+
+	// OIDC 整体启用，但未开启 App.Passkey.AllowOIDC：默认拒绝绑定与 Passkey 登录
+	appCfg := &config.AppConfig{
+		JWT: config.JWTConfig{Secret: "0123456789abcdef0123456789abcdef"},
+		OIDC: &config.OIDCConfig{
+			Enabled:      true,
+			Issuer:       "https://idp.example.com",
+			ClientID:     "cid",
+			ClientSecret: "csec",
+			RedirectURL:  "https://pika.example.com/admin/oidc/callback",
+		},
+		Passkey: &config.PasskeyConfig{
+			RPID:      "pika.example.com",
+			RPOrigins: []string{"https://pika.example.com"},
+		},
+	}
+	pkSvc := NewPasskeyService(logger, db, appCfg)
+	accSvc := NewAccountService(
+		logger,
+		NewUserService(logger, appCfg),
+		NewOIDCService(logger, appCfg),
+		NewGitHubOAuthService(logger, appCfg),
+		pkSvc,
+		appCfg,
+	)
+
+	req := httptest.NewRequest(http.MethodPost, "https://pika.example.com/api/admin/passkeys/register/begin", nil)
+	if _, err := pkSvc.BeginRegistration(ctx, AuthSourceOIDC, "alice@example.com", req); err == nil {
+		t.Fatalf("expected OIDC passkey registration to be denied by default")
+	}
+	if err := accSvc.ValidateUserAuthorization("alice@example.com", AuthSourceOIDC); err == nil {
+		t.Fatalf("expected OIDC passkey login authorization to be denied by default")
+	}
+
+	// 显式开启 AllowOIDC + AllowedOIDCUsers，白名单用户允许，单个用户移出白名单后立即拒绝
+	appCfg.Passkey.AllowOIDC = true
+	appCfg.Passkey.AllowedOIDCUsers = []string{"alice@example.com"}
+
+	if _, err := pkSvc.BeginRegistration(ctx, AuthSourceOIDC, "alice@example.com", req); err != nil {
+		t.Fatalf("expected whitelisted OIDC user to begin registration, got %v", err)
+	}
+	if err := accSvc.ValidateUserAuthorization("alice@example.com", AuthSourceOIDC); err != nil {
+		t.Fatalf("expected whitelisted OIDC user to pass authorization, got %v", err)
+	}
+	if err := accSvc.ValidateUserAuthorization("revoked@example.com", AuthSourceOIDC); err == nil {
+		t.Fatalf("expected non-whitelisted OIDC user to be rejected")
+	}
+
+	// 撤销单个 OIDC 用户授权（移出白名单）
+	appCfg.Passkey.AllowedOIDCUsers = []string{"other@example.com"}
+	if err := accSvc.ValidateUserAuthorization("alice@example.com", AuthSourceOIDC); err == nil {
+		t.Fatalf("expected revoked OIDC user to be rejected even while global OIDC remains enabled")
+	}
+}
+
+func TestPasskeyService_ConcurrentFirstRegistrationConsistentHandle(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newTestPasskeyService(t, &config.AppConfig{
+		Passkey: &config.PasskeyConfig{
+			RPID:      "pika.example.com",
+			RPOrigins: []string{"https://pika.example.com"},
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "https://pika.example.com/api/admin/passkeys/register/begin", nil)
+
+	const workers = 8
+	handles := make([]string, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			resp, err := svc.BeginRegistration(ctx, AuthSourceLocal, "concurrent-user", req)
+			if err != nil {
+				t.Errorf("BeginRegistration %d failed: %v", idx, err)
+				return
+			}
+			opts := resp.Options.(protocol.PublicKeyCredentialCreationOptions)
+			handles[idx] = string(extractUserHandle(opts.User.ID))
+		}(i)
+	}
+	wg.Wait()
+
+	first := handles[0]
+	if first == "" {
+		t.Fatalf("expected non-empty user handle")
+	}
+	for i := 1; i < workers; i++ {
+		if handles[i] != first {
+			t.Fatalf("concurrent first registration got inconsistent handle[%d]=%q, want %q", i, handles[i], first)
+		}
 	}
 }

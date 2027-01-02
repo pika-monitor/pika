@@ -54,16 +54,20 @@ App:
       - "another-username"
 
   # Passkey (WebAuthn) 通行密钥配置（可选，默认启用）
-  # 生产环境请显式配置 RPOrigins（及 RPID）；多实例部署时请启用粘性会话（Sticky Session）
+  # 生产环境强烈建议显式配置 HTTPS RPOrigins（及 RPID）；多实例部署时请启用粘性会话（Sticky Session）
+  # 若使用 TrustedProxies 推导来源，请确保反向代理会覆盖客户端伪造的 X-Forwarded-* 头并限制允许的 Host
   # Passkey:
   #   Enabled: true
   #   RPDisplayName: "Pika Monitor"
   #   RPID: "pika.example.com"
   #   RPOrigins:
   #     - "https://pika.example.com"
-  #   TrustedProxies: # 仅当未配置 RPOrigins 且经过反代时，可配置受信任代理 IP/CIDR
+  #   TrustedProxies: # 仅当未配置 RPOrigins 且经过受信任反代时启用
   #     - "127.0.0.1/32"
   #   RecentAuthMinutes: 15 # 新增/删除通行密钥要求的近期认证窗口（分钟）
+  #   AllowOIDC: false # 默认禁止 OIDC 账号使用 Passkey（无法自动同步 IdP 单用户撤权）
+  #   AllowedOIDCUsers: # 开启 AllowOIDC 时，建议通过白名单显式控制允许的 OIDC 用户名
+  #     - "admin@example.com"
   GeoIP:
     Enabled: false
     DBPath: "./GeoLite2-City.mmdb"

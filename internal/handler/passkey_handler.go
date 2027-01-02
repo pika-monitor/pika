@@ -124,8 +124,10 @@ func extractJWTUser(c *echo.Context) (username, authSource string, issuedAt time
 		return "", "", time.Time{}, echo.NewHTTPError(http.StatusUnauthorized, "未登录")
 	}
 	src, _ := c.Get("authSource").(string)
-	if src == "" {
-		src = service.AuthSourceLocal
+	switch src {
+	case service.AuthSourceLocal, service.AuthSourceGitHub, service.AuthSourceOIDC:
+	default:
+		return "", "", time.Time{}, echo.NewHTTPError(http.StatusUnauthorized, "登录会话缺少有效认证来源，请重新登录后再管理通行密钥")
 	}
 	iat, _ := c.Get("authIssuedAt").(time.Time)
 	return u, src, iat, nil

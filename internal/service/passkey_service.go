@@ -93,6 +93,8 @@ type PasskeyService struct {
 	mu             sync.Mutex
 	sessions       map[string]*passkeySession
 	lastSweep      time.Time
+	handleMu       sync.Mutex
+	pendingHandles map[string]string
 }
 
 func NewPasskeyService(logger *zap.Logger, db *gorm.DB, appConfig *config.AppConfig) *PasskeyService {
@@ -111,6 +113,7 @@ func NewPasskeyService(logger *zap.Logger, db *gorm.DB, appConfig *config.AppCon
 		cfg:            pkCfg,
 		trustedProxies: proxies,
 		sessions:       make(map[string]*passkeySession),
+		pendingHandles: make(map[string]string),
 	}
 }
 
@@ -163,6 +166,24 @@ func (s *PasskeyService) HasAnyCredentials(ctx context.Context) bool {
 	return count > 0
 }
 
+// IsOIDCAllowed 校验 OIDC 用户是否允许绑定或使用 Passkey 登录。
+// 由于无法自动同步外部 IdP 的单用户停用/撤权事件，默认禁止 OIDC 账号使用 Passkey，
+// 需显式启用 App.Passkey.AllowOIDC 并建议配合 AllowedOIDCUsers 白名单控制单用户授权。
+func (s *PasskeyService) IsOIDCAllowed(username string) error {
+	if s.cfg == nil || !s.cfg.AllowOIDC {
+		return errors.New("出于授权安全考虑，默认禁止 OIDC 账号绑定或使用通行密钥；如需开启请配置 App.Passkey.AllowOIDC")
+	}
+	if len(s.cfg.AllowedOIDCUsers) > 0 {
+		for _, allowed := range s.cfg.AllowedOIDCUsers {
+			if strings.TrimSpace(allowed) == username {
+				return nil
+			}
+		}
+		return errors.New("该 OIDC 账号不在允许使用通行密钥的白名单中")
+	}
+	return nil
+}
+
 // resolveWebAuthn 从可信配置（而非客户端 Origin 头）确定允许的 RPID 与 RPOrigins。
 func (s *PasskeyService) resolveWebAuthn(req *http.Request) (*webauthn.WebAuthn, string, []string, error) {
 	displayName := "Pika Monitor"
@@ -174,8 +195,12 @@ func (s *PasskeyService) resolveWebAuthn(req *http.Request) (*webauthn.WebAuthn,
 			displayName = strings.TrimSpace(s.cfg.RPDisplayName)
 		}
 		rpID = strings.TrimSpace(s.cfg.RPID)
-		for _, o := range s.cfg.RPOrigins {
-			if normalized := normalizeOrigin(o); normalized != "" {
+		if len(s.cfg.RPOrigins) > 0 {
+			for _, o := range s.cfg.RPOrigins {
+				normalized := normalizeOrigin(o)
+				if normalized == "" {
+					return nil, "", nil, fmt.Errorf("App.Passkey.RPOrigins 包含无效的来源配置: %q", o)
+				}
 				rpOrigins = append(rpOrigins, normalized)
 			}
 		}
@@ -402,9 +427,17 @@ func (s *PasskeyService) loadUserCredentials(ctx context.Context, authSource, us
 		}
 		creds = append(creds, c)
 	}
-	if userHandle == "" {
+	key := authSource + ":" + username
+	s.handleMu.Lock()
+	if userHandle != "" {
+		s.pendingHandles[key] = userHandle
+	} else if existing, ok := s.pendingHandles[key]; ok {
+		userHandle = existing
+	} else {
 		userHandle = uuid.NewString()
+		s.pendingHandles[key] = userHandle
 	}
+	s.handleMu.Unlock()
 	return &passkeyUser{
 		userHandle:  userHandle,
 		username:    username,
@@ -419,6 +452,11 @@ func (s *PasskeyService) BeginRegistration(ctx context.Context, authSource, user
 	}
 	if authSource == "" {
 		return nil, errors.New("缺少用户认证来源信息，请重新登录")
+	}
+	if authSource == AuthSourceOIDC {
+		if err := s.IsOIDCAllowed(username); err != nil {
+			return nil, err
+		}
 	}
 	wa, rpID, rpOrigins, err := s.resolveWebAuthn(req)
 	if err != nil {
@@ -468,6 +506,11 @@ func (s *PasskeyService) BeginRegistration(ctx context.Context, authSource, user
 func (s *PasskeyService) FinishRegistration(ctx context.Context, authSource, username, sessionID, name string, rawCredential json.RawMessage) (*PasskeyItem, error) {
 	if !s.IsEnabled() {
 		return nil, errors.New("Passkey 功能未启用")
+	}
+	if authSource == AuthSourceOIDC {
+		if err := s.IsOIDCAllowed(username); err != nil {
+			return nil, err
+		}
 	}
 	sess, err := s.popSession(sessionID)
 	if err != nil {

@@ -22,9 +22,11 @@ type PasskeyConfig struct {
 	Enabled           *bool    `json:"Enabled"`           // 是否启用 Passkey（默认启用）
 	RPDisplayName     string   `json:"RPDisplayName"`     // 显示名称（默认 "Pika Monitor"）
 	RPID              string   `json:"RPID"`              // Relying Party ID（建议显式配置，留空时从 RPOrigins 或可信配置推导）
-	RPOrigins         []string `json:"RPOrigins"`         // 允许的 Origin 列表（生产环境强烈建议显式配置）
-	TrustedProxies    []string `json:"TrustedProxies"`    // 受信任的反向代理 IP/CIDR 列表（仅命中时才信任 X-Forwarded-* 头）
+	RPOrigins         []string `json:"RPOrigins"`         // 允许的 Origin 列表（生产环境强烈建议显式配置 HTTPS Origin）
+	TrustedProxies    []string `json:"TrustedProxies"`    // 受信任的反向代理 IP/CIDR 列表（仅命中时才信任代理覆盖后的 X-Forwarded-* 头）
 	RecentAuthMinutes int      `json:"RecentAuthMinutes"` // 敏感操作（绑定/删除 Passkey）要求的近期认证时间窗口（分钟，默认 15）
+	AllowOIDC         bool     `json:"AllowOIDC"`         // 是否允许 OIDC 用户绑定与登录 Passkey（默认 false，因无法自动同步外部 IdP 单用户撤权）
+	AllowedOIDCUsers  []string `json:"AllowedOIDCUsers"`  // 启用 AllowOIDC 时的用户名白名单（建议配置，用于单用户撤权控制）
 }
 
 // ThemeConfig 可安装主题系统配置。

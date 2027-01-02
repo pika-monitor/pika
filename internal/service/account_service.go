@@ -213,7 +213,10 @@ func (s *AccountService) ValidateUserAuthorization(username, authSource string) 
 		if s.oidcService == nil || !s.oidcService.IsEnabled() {
 			return errors.New("OIDC 登录已被禁用")
 		}
-		return nil
+		if s.passkeyService != nil {
+			return s.passkeyService.IsOIDCAllowed(username)
+		}
+		return errors.New("OIDC 账号未开启通行密钥授权")
 	default:
 		return errors.New("未知的认证来源，拒绝登录")
 	}
