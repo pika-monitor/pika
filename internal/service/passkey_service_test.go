@@ -30,6 +30,9 @@ func newTestPasskeyDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open sqlite failed: %v", err)
 	}
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+	}
 	if err := db.AutoMigrate(&models.PasskeyCredential{}); err != nil {
 		t.Fatalf("migrate failed: %v", err)
 	}
