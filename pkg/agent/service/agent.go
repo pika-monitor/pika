@@ -152,10 +152,17 @@ func (a *Agent) ExitReason() int32 {
 
 // WaitStopped 等待 Start 主循环完成清理（包含发送 WebSocket Close 帧），带超时兜底。
 func (a *Agent) WaitStopped(timeout time.Duration) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return a.WaitStoppedContext(ctx)
+}
+
+// WaitStoppedContext 按外部统一的上下文截止时间等待 Start 主循环完成清理。
+func (a *Agent) WaitStoppedContext(ctx context.Context) bool {
 	select {
 	case <-a.stopped:
 		return true
-	case <-time.After(timeout):
+	case <-ctx.Done():
 		return false
 	}
 }

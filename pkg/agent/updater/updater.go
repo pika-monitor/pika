@@ -5,14 +5,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
-	"encoding/binary"
+	"debug/elf"
+	"debug/macho"
+	"debug/pe"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"runtime"
 	"strings"
 	"time"
@@ -29,10 +33,14 @@ const ExitCodeRestart = 42
 // maxUpdateBinarySize 限制单次更新包最大下载体积（128 MiB），防止异常响应耗尽内存。
 const maxUpdateBinarySize = 128 << 20
 
+// gracefulRestartTimeout 更新完成退出前等待探针清理连接的统一截止时间。
+const gracefulRestartTimeout = 3 * time.Second
+
 // VersionInfo 版本信息
 type VersionInfo struct {
-	Version string `json:"version"`
-	SHA256  string `json:"sha256,omitempty"`
+	Version   string            `json:"version"`
+	SHA256    string            `json:"sha256,omitempty"`
+	Checksums map[string]string `json:"checksums,omitempty"`
 }
 
 // Updater 自动更新器
@@ -41,7 +49,7 @@ type Updater struct {
 	currentVer      string
 	httpClient      *http.Client
 	executablePath  string
-	onBeforeRestart func()
+	onBeforeRestart func(ctx context.Context)
 }
 
 // New 创建更新器
@@ -71,8 +79,8 @@ func New(cfg *config.Config, currentVer string) (*Updater, error) {
 	}, nil
 }
 
-// SetBeforeRestart 注册更新完成退出前的优雅停机回调（如取消上下文并等待 WebSocket 关闭）。
-func (u *Updater) SetBeforeRestart(fn func()) {
+// SetBeforeRestart 注册更新完成退出前的优雅停机回调（接收统一的超时上下文）。
+func (u *Updater) SetBeforeRestart(fn func(ctx context.Context)) {
 	u.onBeforeRestart = fn
 }
 
@@ -178,8 +186,26 @@ func (u *Updater) checkUpdateWithClient(ctx context.Context, latestVersionURL st
 	return &versionInfo, nil
 }
 
-// downloadAndVerify 下载更新包并校验实际大小、目标平台二进制格式及可选 SHA256 校验和。
-func (u *Updater) downloadAndVerify(ctx context.Context, downloadURL, expectedSHA256, goos, goarch string) ([]byte, []byte, error) {
+// resolveExpectedChecksum 从版本响应中提取当前平台制品的预期 SHA256（若有）。
+func resolveExpectedChecksum(versionInfo *VersionInfo, downloadURL string) string {
+	if versionInfo == nil {
+		return ""
+	}
+	if len(versionInfo.Checksums) > 0 {
+		if parsed, err := url.Parse(downloadURL); err == nil {
+			fname := path.Base(parsed.Path)
+			if sum := strings.TrimSpace(versionInfo.Checksums[fname]); sum != "" {
+				return sum
+			}
+		}
+	}
+	return strings.TrimSpace(versionInfo.SHA256)
+}
+
+// DownloadAndVerify 下载更新包并校验实际大小、目标平台可执行文件格式与架构，以及 SHA256 摘要。
+// 若 expectedSHA256 与响应头 X-Checksum-Sha256 同时提供，则要求两者一致且与实际下载内容匹配；
+// 若两者均缺失（兼容旧服务端），记录兼容日志并仅依赖二进制结构/架构校验。
+func (u *Updater) DownloadAndVerify(ctx context.Context, downloadURL, expectedSHA256, goos, goarch string) ([]byte, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("构造下载请求失败: %w", err)
@@ -212,10 +238,16 @@ func (u *Updater) downloadAndVerify(ctx context.Context, downloadURL, expectedSH
 		return nil, nil, fmt.Errorf("更新包格式校验失败: %w", err)
 	}
 
-	checksumHex := strings.TrimSpace(expectedSHA256)
-	if checksumHex == "" {
-		checksumHex = strings.TrimSpace(resp.Header.Get("X-Checksum-Sha256"))
+	expectedHex := strings.ToLower(strings.TrimSpace(expectedSHA256))
+	headerHex := strings.ToLower(strings.TrimSpace(resp.Header.Get("X-Checksum-Sha256")))
+	if expectedHex != "" && headerHex != "" && expectedHex != headerHex {
+		return nil, nil, fmt.Errorf("版本摘要与下载响应头 X-Checksum-Sha256 不一致")
 	}
+	checksumHex := expectedHex
+	if checksumHex == "" {
+		checksumHex = headerHex
+	}
+
 	var expectedChecksum []byte
 	if checksumHex != "" {
 		decoded, err := hex.DecodeString(checksumHex)
@@ -227,40 +259,62 @@ func (u *Updater) downloadAndVerify(ctx context.Context, downloadURL, expectedSH
 			return nil, nil, fmt.Errorf("更新包 SHA256 校验和不匹配")
 		}
 		expectedChecksum = decoded
+	} else {
+		slog.Warn("服务端未提供 SHA256 摘要，以兼容模式继续（仅完成平台二进制格式与架构校验）")
 	}
 
 	return data, expectedChecksum, nil
 }
 
-// validateBinaryFormat 校验下载产物是否符合目标平台可执行文件头格式，防止代理错误页或错误架构覆盖自身。
+// validateBinaryFormat 使用 Go 标准库 debug/elf、debug/macho、debug/pe 完整解析文件头与目标架构，
+// 拦截截断文件、HTTP 200 代理错误页、错误架构与损坏二进制，并支持 macOS Universal 通用二进制。
 func validateBinaryFormat(data []byte, goos, goarch string) error {
+	r := bytes.NewReader(data)
 	switch goos {
 	case "linux":
-		if len(data) < 20 || !bytes.Equal(data[:4], []byte{0x7f, 'E', 'L', 'F'}) {
-			return fmt.Errorf("不是有效的 Linux ELF 可执行文件")
+		f, err := elf.NewFile(r)
+		if err != nil {
+			return fmt.Errorf("无效的 Linux ELF 可执行文件: %w", err)
 		}
-		// 仅对小端 ELF 校验 e_machine 架构（e_ident[5] == 1 表示 ELFDATA2LSB）
-		if data[5] == 1 {
-			machine := binary.LittleEndian.Uint16(data[18:20])
-			if expected, ok := elfMachineForArch(goarch); ok && machine != expected {
-				return fmt.Errorf("ELF 架构不匹配: 实际 0x%x, 期望 %s (0x%x)", machine, goarch, expected)
-			}
+		defer f.Close()
+		if expected, ok := elfMachineForArch(goarch); ok && f.Machine != expected {
+			return fmt.Errorf("ELF 架构不匹配: 实际 %s, 期望 %s (%s)", f.Machine, goarch, expected)
 		}
 		return nil
 	case "darwin":
-		if len(data) < 4 {
-			return fmt.Errorf("不是有效的 macOS Mach-O 可执行文件")
+		expectedCPU, checkCPU := machoCPUForArch(goarch)
+		// 先检查是否为 macOS Universal (Fat) 通用二进制
+		if fat, fatErr := macho.NewFatFile(r); fatErr == nil {
+			defer fat.Close()
+			if !checkCPU {
+				return nil
+			}
+			for _, arch := range fat.Arches {
+				if arch.Cpu == expectedCPU {
+					return nil
+				}
+			}
+			return fmt.Errorf("macOS 通用二进制不包含目标架构 %s (%s)", goarch, expectedCPU)
 		}
-		magic := binary.BigEndian.Uint32(data[:4])
-		switch magic {
-		case 0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca:
-			return nil
-		default:
-			return fmt.Errorf("不是有效的 macOS Mach-O 可执行文件")
+		// 单架构 Mach-O
+		r.Reset(data)
+		f, err := macho.NewFile(r)
+		if err != nil {
+			return fmt.Errorf("无效的 macOS Mach-O 可执行文件: %w", err)
 		}
+		defer f.Close()
+		if checkCPU && f.Cpu != expectedCPU {
+			return fmt.Errorf("Mach-O 架构不匹配: 实际 %s, 期望 %s (%s)", f.Cpu, goarch, expectedCPU)
+		}
+		return nil
 	case "windows":
-		if len(data) < 2 || data[0] != 'M' || data[1] != 'Z' {
-			return fmt.Errorf("不是有效的 Windows PE 可执行文件")
+		f, err := pe.NewFile(r)
+		if err != nil {
+			return fmt.Errorf("无效的 Windows PE 可执行文件: %w", err)
+		}
+		defer f.Close()
+		if expected, ok := peMachineForArch(goarch); ok && f.Machine != expected {
+			return fmt.Errorf("PE 架构不匹配: 实际 0x%x, 期望 %s (0x%x)", f.Machine, goarch, expected)
 		}
 		return nil
 	default:
@@ -268,21 +322,64 @@ func validateBinaryFormat(data []byte, goos, goarch string) error {
 	}
 }
 
-func elfMachineForArch(goarch string) (uint16, bool) {
+func elfMachineForArch(goarch string) (elf.Machine, bool) {
 	switch goarch {
 	case "amd64":
-		return 0x3e, true // EM_X86_64
+		return elf.EM_X86_64, true
 	case "arm64":
-		return 0xb7, true // EM_AARCH64
+		return elf.EM_AARCH64, true
 	case "arm":
-		return 0x28, true // EM_ARM
+		return elf.EM_ARM, true
 	case "386":
-		return 0x03, true // EM_386
+		return elf.EM_386, true
 	case "loong64":
-		return 0x102, true // EM_LOONGARCH
+		return elf.EM_LOONGARCH, true
 	default:
 		return 0, false
 	}
+}
+
+func machoCPUForArch(goarch string) (macho.Cpu, bool) {
+	switch goarch {
+	case "amd64":
+		return macho.CpuAmd64, true
+	case "arm64":
+		return macho.CpuArm64, true
+	default:
+		return 0, false
+	}
+}
+
+func peMachineForArch(goarch string) (uint16, bool) {
+	switch goarch {
+	case "amd64":
+		return pe.IMAGE_FILE_MACHINE_AMD64, true
+	case "arm64":
+		return pe.IMAGE_FILE_MACHINE_ARM64, true
+	case "386":
+		return pe.IMAGE_FILE_MACHINE_I386, true
+	default:
+		return 0, false
+	}
+}
+
+// applyUpdateToTarget 校验并替换目标二进制文件（供生产与集成测试复用）。
+func (u *Updater) applyUpdateToTarget(ctx context.Context, downloadURL, expectedSHA256, goos, goarch, targetPath string) error {
+	data, checksum, err := u.DownloadAndVerify(ctx, downloadURL, expectedSHA256, goos, goarch)
+	if err != nil {
+		return err
+	}
+
+	opts := selfupdate.Options{
+		TargetPath: targetPath,
+	}
+	if len(checksum) > 0 {
+		opts.Checksum = checksum
+	}
+	if err := selfupdate.Apply(bytes.NewReader(data), opts); err != nil {
+		return fmt.Errorf("应用更新失败: %w", err)
+	}
+	return nil
 }
 
 // downloadAndUpdate 下载并更新
@@ -290,33 +387,18 @@ func (u *Updater) downloadAndUpdate(ctx context.Context, versionInfo *VersionInf
 	slog.Info("下载新版本", "version", versionInfo.Version)
 
 	downloadURL := u.cfg.GetDownloadURL()
-	data, checksum, err := u.downloadAndVerify(ctx, downloadURL, versionInfo.SHA256, runtime.GOOS, runtime.GOARCH)
-	if err != nil {
+	expectedSHA256 := resolveExpectedChecksum(versionInfo, downloadURL)
+	if err := u.applyUpdateToTarget(ctx, downloadURL, expectedSHA256, runtime.GOOS, runtime.GOARCH, ""); err != nil {
 		return err
-	}
-
-	opts := selfupdate.Options{}
-	if len(checksum) > 0 {
-		opts.Checksum = checksum
-	}
-	if err := selfupdate.Apply(bytes.NewReader(data), opts); err != nil {
-		return fmt.Errorf("应用更新失败: %w", err)
 	}
 
 	slog.Info("更新成功，正在优雅停止当前连接并等待系统服务重启...", "exitCode", ExitCodeRestart)
 
-	// 退出前优雅停止探针（等待真实清理完成信号，并保留 3 秒超时兜底）
+	// 退出前使用统一截止时间等待探针清理连接
 	if u.onBeforeRestart != nil {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			u.onBeforeRestart()
-		}()
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			slog.Warn("优雅停机超时，强制退出以完成重启")
-		}
+		stopCtx, cancel := context.WithTimeout(context.Background(), gracefulRestartTimeout)
+		defer cancel()
+		u.onBeforeRestart(stopCtx)
 	}
 
 	// 使用专用退出码退出，由 systemd SuccessExitStatus=42 + RestartForceExitStatus=42、

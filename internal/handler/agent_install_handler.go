@@ -1,11 +1,17 @@
 package handler
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/go-orz/orz"
 	"github.com/labstack/echo/v5"
@@ -14,11 +20,78 @@ import (
 	"go.uber.org/zap"
 )
 
-// GetAgentVersion 获取 Agent 版本信息
+type cachedArtifactHash struct {
+	size    int64
+	modTime time.Time
+	sha256  string
+}
+
+var (
+	agentHashMu    sync.RWMutex
+	agentHashCache = make(map[string]cachedArtifactHash)
+)
+
+// computeAgentFileSHA256 计算并按 (path, size, modTime) 缓存探针制品的 SHA256 摘要。
+func computeAgentFileSHA256(path string) (string, error) {
+	stat, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	agentHashMu.RLock()
+	if entry, ok := agentHashCache[path]; ok && entry.size == stat.Size() && entry.modTime.Equal(stat.ModTime()) {
+		agentHashMu.RUnlock()
+		return entry.sha256, nil
+	}
+	agentHashMu.RUnlock()
+
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+
+	agentHashMu.Lock()
+	agentHashCache[path] = cachedArtifactHash{
+		size:    stat.Size(),
+		modTime: stat.ModTime(),
+		sha256:  sum,
+	}
+	agentHashMu.Unlock()
+	return sum, nil
+}
+
+// GetAgentVersion 获取 Agent 版本信息及各平台制品 SHA256 摘要
 func (h *AgentHandler) GetAgentVersion(c *echo.Context) error {
-	return orz.Ok(c, orz.Map{
+	resp := orz.Map{
 		"version": version.GetAgentVersion(),
-	})
+	}
+
+	entries, err := os.ReadDir(assets.AgentDir())
+	if err == nil && len(entries) > 0 {
+		checksums := make(map[string]string, len(entries))
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasPrefix(entry.Name(), "pika-agent-") {
+				continue
+			}
+			fullPath := filepath.Join(assets.AgentDir(), entry.Name())
+			if sum, sumErr := computeAgentFileSHA256(fullPath); sumErr == nil {
+				// 下载路由使用去掉 "pika-" 前缀后的名称（如 agent-linux-amd64）
+				downloadName := strings.TrimPrefix(entry.Name(), "pika-")
+				checksums[downloadName] = sum
+			}
+		}
+		if len(checksums) > 0 {
+			resp["checksums"] = checksums
+		}
+	}
+
+	return orz.Ok(c, resp)
 }
 
 // DownloadAgent 下载 Agent 二进制文件
@@ -49,12 +122,18 @@ func (h *AgentHandler) DownloadAgent(c *echo.Context) error {
 	}
 
 	agentFilename := fmt.Sprintf("pika-%s", filename)
-	agentFile, err := os.Open(assets.AgentPath(agentFilename))
+	agentPath := assets.AgentPath(agentFilename)
+	agentFile, err := os.Open(agentPath)
 	if err != nil {
 		h.logger.Error("agent binary not found", zap.String("filename", filename), zap.Error(err))
 		return orz.NewError(404, "未找到对应平台的 Agent 二进制文件")
 	}
 	defer agentFile.Close()
+
+	// 计算并附带制品 SHA256 摘要，供探针自动更新校验完整性
+	if sum, sumErr := computeAgentFileSHA256(agentPath); sumErr == nil {
+		c.Response().Header().Set("X-Checksum-Sha256", sum)
+	}
 
 	// 设置响应头
 	c.Response().Header().Set("Content-Type", "application/octet-stream")

@@ -11,7 +11,6 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/kardianos/service"
 	"github.com/pika-monitor/pika/pkg/agent"
@@ -53,9 +52,9 @@ func startAgent(ctx context.Context, cancel context.CancelFunc, cfg *config.Conf
 		if err != nil {
 			slog.Warn("创建更新器失败", "error", err)
 		} else {
-			upd.SetBeforeRestart(func() {
+			upd.SetBeforeRestart(func(stopCtx context.Context) {
 				a.RequestShutdown(exitReasonUpdate)
-				if !a.WaitStopped(3 * time.Second) {
+				if !a.WaitStoppedContext(stopCtx) {
 					slog.Warn("等待探针关闭连接超时，继续退出以完成更新")
 				}
 			})
