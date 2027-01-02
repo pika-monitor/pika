@@ -3,7 +3,7 @@ import {clearSession} from '@/lib/session';
 import {useLocation, useNavigate} from 'react-router-dom';
 import type {MenuProps} from 'antd';
 import {App as AntApp, Button, Dropdown} from 'antd';
-import {BookOpen, ChevronDown, Eye, LogOut, User as UserIcon} from 'lucide-react';
+import {BookOpen, ChevronDown, Eye, KeyRound, LogOut, User as UserIcon} from 'lucide-react';
 import {logout} from '@/api/auth';
 import {AdminMobileNav} from './MobileNav';
 import type {User} from '@/types';
@@ -33,6 +33,13 @@ export const AdminHeader = ({userInfo}: {userInfo: User}) => {
     };
 
     const userMenuItems: MenuProps['items'] = [
+        {
+            key: 'passkeys',
+            icon: <KeyRound size={16} strokeWidth={2}/>,
+            label: '通行密钥',
+            onClick: () => navigate('/admin/settings?tab=passkeys'),
+        },
+        {type: 'divider'},
         {key: 'logout', icon: <LogOut size={16} strokeWidth={2}/>, label: '退出登录', onClick: handleLogout},
     ];
 

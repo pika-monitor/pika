@@ -140,6 +140,8 @@ func setupApi(app *orz.App, components *AppComponents) error {
 		publicApi.GET("/auth/config", components.AccountHandler.GetAuthConfig)
 		publicApi.GET("/auth/oidc/url", components.AccountHandler.GetOIDCAuthURL)
 		publicApi.GET("/auth/github/url", components.AccountHandler.GetGitHubAuthURL)
+		publicApi.POST("/auth/passkey/login/begin", components.PasskeyHandler.BeginLogin)
+		publicApi.POST("/auth/passkey/login/finish", components.PasskeyHandler.FinishLogin)
 		publicApi.GET("/config", components.WebHandler.PublicConfig)
 
 		// Agent 版本和下载（完全公开，无需任何认证）
@@ -288,6 +290,17 @@ func setupApi(app *orz.App, components *AppComponents) error {
 		adminApi.GET("/themes/:id/preview", components.ThemeHandler.Preview)
 	}
 
+	// Passkey 通行密钥管理（仅允许用户 JWT 会话，严禁 Admin API Key 管理个人登录凭据）
+	passkeyAdminApi := e.Group("/api/admin/passkeys")
+	passkeyAdminApi.Use(JWTAuthMiddleware(components.AccountHandler))
+	{
+		passkeyAdminApi.GET("", components.PasskeyHandler.List)
+		passkeyAdminApi.POST("/register/begin", components.PasskeyHandler.BeginRegister)
+		passkeyAdminApi.POST("/register/finish", components.PasskeyHandler.FinishRegister)
+		passkeyAdminApi.PUT("/:id", components.PasskeyHandler.Rename)
+		passkeyAdminApi.DELETE("/:id", components.PasskeyHandler.Delete)
+	}
+
 	// OIDC 认证路由（如果启用）
 	publicApi.POST("/auth/oidc/callback", components.AccountHandler.OIDCLogin)
 
@@ -314,9 +327,10 @@ func autoMigrate(database *gorm.DB) error {
 		&models.AlertRule{},     // 告警规则
 		&models.MonitorTask{},   // 服务监控
 		&models.TamperEvent{},   // 防篡改事件
-		&models.DDNSConfig{},    // DDNS 配置
-		&models.DDNSRecord{},    // DDNS 记录
-		&models.SSHLoginEvent{}, // SSH 登录事件
+		&models.DDNSConfig{},        // DDNS 配置
+		&models.DDNSRecord{},        // DDNS 记录
+		&models.SSHLoginEvent{},     // SSH 登录事件
+		&models.PasskeyCredential{}, // Passkey 通行密钥
 	)
 }
 
@@ -505,6 +519,11 @@ func JWTAuthMiddleware(accountHandler *handler.AccountHandler) echo.MiddlewareFu
 			// 将用户信息存入 context
 			c.Set("userID", claims.UserID)
 			c.Set("username", claims.Username)
+			c.Set("authSource", claims.AuthSource)
+			if claims.IssuedAt != nil {
+				c.Set("authIssuedAt", claims.IssuedAt.Time)
+			}
+			c.Set("authType", "jwt")
 			c.Set("authenticated", true)
 
 			return next(c)

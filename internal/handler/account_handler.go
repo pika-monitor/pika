@@ -70,7 +70,7 @@ func (r AccountHandler) OIDCLogin(c *echo.Context) error {
 
 // GetAuthConfig 获取认证配置
 func (r AccountHandler) GetAuthConfig(c *echo.Context) error {
-	config := r.accountService.GetAuthConfig()
+	config := r.accountService.GetAuthConfig(c.Request().Context())
 	return orz.Ok(c, config)
 }
 

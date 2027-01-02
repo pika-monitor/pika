@@ -24,8 +24,10 @@ func InitializeApp(logger *zap.Logger, db *gorm.DB, cfg *config.AppConfig) (*App
 	userService := service.NewUserService(logger, cfg)
 	oidcService := service.NewOIDCService(logger, cfg)
 	gitHubOAuthService := service.NewGitHubOAuthService(logger, cfg)
-	accountService := service.NewAccountService(logger, userService, oidcService, gitHubOAuthService, cfg)
+	passkeyService := service.NewPasskeyService(logger, db, cfg)
+	accountService := service.NewAccountService(logger, userService, oidcService, gitHubOAuthService, passkeyService, cfg)
 	accountHandler := handler.NewAccountHandler(accountService)
+	passkeyHandler := handler.NewPasskeyHandler(passkeyService, accountService)
 	apiKeyService := service.NewApiKeyService(logger, db)
 	propertyService := service.NewPropertyService(logger, db)
 	alertRuleService := service.NewAlertRuleService(logger, db, propertyService)
@@ -64,6 +66,7 @@ func InitializeApp(logger *zap.Logger, db *gorm.DB, cfg *config.AppConfig) (*App
 	publicIPService := service.NewPublicIPService(logger, db, propertyService, manager)
 	appComponents := &AppComponents{
 		AccountHandler:     accountHandler,
+		PasskeyHandler:     passkeyHandler,
 		AgentHandler:       agentHandler,
 		ApiKeyHandler:      apiKeyHandler,
 		AlertHandler:       alertHandler,
@@ -100,6 +103,7 @@ func InitializeApp(logger *zap.Logger, db *gorm.DB, cfg *config.AppConfig) (*App
 // AppComponents 应用组件
 type AppComponents struct {
 	AccountHandler     *handler.AccountHandler
+	PasskeyHandler     *handler.PasskeyHandler
 	AgentHandler       *handler.AgentHandler
 	ApiKeyHandler      *handler.ApiKeyHandler
 	AlertHandler       *handler.AlertHandler

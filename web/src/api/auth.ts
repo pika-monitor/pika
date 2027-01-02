@@ -1,11 +1,30 @@
-import { get, post } from './request';
+import { del, get, post, put } from './request';
 import type { LoginRequest, LoginResponse } from '../types';
+import type { PasskeyCreationOptionsJSON, PasskeyRequestOptionsJSON } from '@/lib/webauthn';
 
 // 认证配置
 export interface AuthConfig {
     oidcEnabled: boolean;
     githubEnabled: boolean;
     passwordEnabled: boolean;
+    passkeyEnabled: boolean;
+    passkeyLoginAvailable: boolean;
+}
+
+export interface PasskeyItem {
+    id: string;
+    name: string;
+    authSource?: string;
+    transports: string[];
+    backupEligible: boolean;
+    backupState: boolean;
+    lastUsedAt: number;
+    createdAt: number;
+}
+
+export interface PasskeyBeginResponse<T> {
+    sessionId: string;
+    options: T;
 }
 
 // OIDC 认证 URL
@@ -63,5 +82,35 @@ export interface CurrentUser {
 
 export const getCurrentUser = () => {
     return get<CurrentUser>('/admin/account/info');
+};
+
+// Passkey 登录
+export const beginPasskeyLogin = () => {
+    return post<PasskeyBeginResponse<PasskeyRequestOptionsJSON>>('/auth/passkey/login/begin');
+};
+
+export const finishPasskeyLogin = (sessionId: string, credential: unknown) => {
+    return post<LoginResponse>('/auth/passkey/login/finish', { sessionId, credential });
+};
+
+// Passkey 管理
+export const listPasskeys = () => {
+    return get<PasskeyItem[]>('/admin/passkeys');
+};
+
+export const beginPasskeyRegister = () => {
+    return post<PasskeyBeginResponse<PasskeyCreationOptionsJSON>>('/admin/passkeys/register/begin');
+};
+
+export const finishPasskeyRegister = (sessionId: string, name: string, credential: unknown) => {
+    return post<PasskeyItem>('/admin/passkeys/register/finish', { sessionId, name, credential });
+};
+
+export const renamePasskey = (id: string, name: string) => {
+    return put(`/admin/passkeys/${id}`, { name });
+};
+
+export const deletePasskey = (id: string) => {
+    return del(`/admin/passkeys/${id}`);
 };
 

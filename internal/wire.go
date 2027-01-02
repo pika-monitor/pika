@@ -27,6 +27,7 @@ func InitializeApp(logger *zap.Logger, db *gorm.DB, cfg *config.AppConfig) (*App
 		service.NewUserService,
 		service.NewOIDCService,
 		service.NewGitHubOAuthService,
+		service.NewPasskeyService,
 		service.NewApiKeyService,
 		service.NewAlertService,
 		service.NewAlertRuleService,
@@ -54,6 +55,7 @@ func InitializeApp(logger *zap.Logger, db *gorm.DB, cfg *config.AppConfig) (*App
 		handler.NewMonitorHandler,
 		handler.NewApiKeyHandler,
 		handler.NewAccountHandler,
+		handler.NewPasskeyHandler,
 		handler.NewTamperHandler,
 		handler.NewDNSProviderHandler,
 		handler.NewDDNSHandler,
@@ -70,6 +72,7 @@ func InitializeApp(logger *zap.Logger, db *gorm.DB, cfg *config.AppConfig) (*App
 // AppComponents 应用组件
 type AppComponents struct {
 	AccountHandler     *handler.AccountHandler
+	PasskeyHandler     *handler.PasskeyHandler
 	AgentHandler       *handler.AgentHandler
 	ApiKeyHandler      *handler.ApiKeyHandler
 	AlertHandler       *handler.AlertHandler

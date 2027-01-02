@@ -50,6 +50,15 @@ func (s *UserService) GetUsername(ctx context.Context, username string) (string,
 	return username, nil
 }
 
+// HasUser 检查用户名是否仍在本地用户配置中
+func (s *UserService) HasUser(username string) bool {
+	if s == nil || len(s.users) == 0 {
+		return false
+	}
+	_, exists := s.users[username]
+	return exists
+}
+
 // IsEnabled 检查 User 是否配置
 func (s *UserService) IsEnabled() bool {
 	return len(s.users) > 0
