@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/kardianos/service"
 	"github.com/pika-monitor/pika/pkg/agent"
@@ -37,13 +38,14 @@ func configureICMP() {
 }
 
 // startAgent 启动 Agent 和自动更新（抽取通用逻辑）
-func startAgent(ctx context.Context, cfg *config.Config) *Agent {
+func startAgent(ctx context.Context, cancel context.CancelFunc, cfg *config.Config) *Agent {
 	if err := cleanupLegacyMetricsBuffer(); err != nil {
 		slog.Warn("failed to clean legacy metrics buffer", "error", err)
 	}
 
-	// 创建 Agent 实例
+	// 创建 Agent 实例并在启动任何后台协程前统一注入外层取消函数
 	a := New(cfg)
+	a.SetCancel(cancel)
 
 	// 启动自动更新（如果启用）
 	if cfg.AutoUpdate.Enabled {
@@ -51,14 +53,24 @@ func startAgent(ctx context.Context, cfg *config.Config) *Agent {
 		if err != nil {
 			slog.Warn("创建更新器失败", "error", err)
 		} else {
+			upd.SetBeforeRestart(func() {
+				a.RequestShutdown(exitReasonUpdate)
+				if !a.WaitStopped(3 * time.Second) {
+					slog.Warn("等待探针关闭连接超时，继续退出以完成更新")
+				}
+			})
 			go upd.Start(ctx)
 		}
 	}
 
-	// 在后台启动 Agent
+	// 在后台启动 Agent；区分正常停止、更新、卸载与真正的异常退出
 	go func() {
 		if err := a.Start(ctx); err != nil {
-			slog.Warn("探针运行出错", "error", err)
+			slog.Error("探针运行出错", "error", err)
+		}
+		if a.ExitReason() == exitReasonNone && ctx.Err() == nil {
+			slog.Error("探针主循环意外退出，进程即将退出以触发服务重启")
+			os.Exit(1)
 		}
 	}()
 
@@ -86,7 +98,7 @@ func (p *program) Start(s service.Service) error {
 	p.ctx, p.cancel = context.WithCancel(context.Background())
 
 	// 启动 Agent
-	p.agent = startAgent(p.ctx, p.cfg)
+	p.agent = startAgent(p.ctx, p.cancel, p.cfg)
 
 	return nil
 }
@@ -117,12 +129,14 @@ type ServiceManager struct {
 const systemdScript = `[Unit]
 Description={{Description}}
 ConditionFileIsExecutable={{Path | cmdEscape}}
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=10
 {{range Dependencies}}{{.}}
 {{end}}
 
 [Service]
-StartLimitInterval=5
-StartLimitBurst=10
 ExecStart={{Path | cmdEscape}}{{range Arguments}} {{. | cmd}}{{end}}
 {{if ChRoot}}RootDirectory={{ChRoot | cmd}}
 {{end}}{{if WorkingDirectory}}WorkingDirectory={{WorkingDirectory | cmdEscape}}
@@ -134,7 +148,8 @@ StandardError=file:{{LogDirectory}}/{{Name}}.err
 {{end}}{{if LimitNOFILE}}LimitNOFILE={{LimitNOFILE}}
 {{end}}{{if Restart}}Restart={{Restart}}
 {{end}}{{if SuccessExitStatus}}SuccessExitStatus={{SuccessExitStatus}}
-{{end}}RestartSec=5
+{{end}}RestartForceExitStatus=42
+RestartSec=5
 EnvironmentFile=-/etc/sysconfig/{{Name}}
 
 {{range EnvVars}}{{.}}
@@ -152,8 +167,9 @@ func serviceOptions(goos string) service.KeyValue {
 	switch goos {
 	case "darwin":
 	case "linux":
-		// 使用自定义 systemd 模板（支持自定义 RestartSec=5）
+		// 使用自定义 systemd 模板（支持自定义 RestartSec=5 及专用更新退出码 42）
 		options["SystemdScript"] = systemdScript
+		options["SuccessExitStatus"] = "42"
 	case "windows":
 		// 失败动作: 重启服务
 		options["OnFailure"] = "restart"
@@ -307,7 +323,7 @@ func (m *ServiceManager) Run() error {
 	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
 
 	// 启动 Agent
-	a := startAgent(ctx, m.cfg)
+	a := startAgent(ctx, cancel, m.cfg)
 
 	// 等待中断信号
 	<-interrupt

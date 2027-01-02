@@ -52,6 +52,26 @@ func TestSystemdScriptUsesSupportedTemplateKeys(t *testing.T) {
 	if !strings.Contains(systemdScript, "RestartSec=5") {
 		t.Error("systemd template must keep RestartSec=5")
 	}
+	for _, wantLine := range []string{
+		"After=network-online.target",
+		"Wants=network-online.target",
+		"StartLimitIntervalSec=60",
+		"RestartForceExitStatus=42",
+	} {
+		if !strings.Contains(systemdScript, wantLine) {
+			t.Errorf("systemd template missing %q", wantLine)
+		}
+	}
+
+	// 验证 Linux 选项配置了 SuccessExitStatus=42，且渲染后的 unit 同时包含 SuccessExitStatus=42 和 RestartForceExitStatus=42
+	linuxOpts := serviceOptions("linux")
+	if got := linuxOpts["SuccessExitStatus"]; got != "42" {
+		t.Fatalf("linux SuccessExitStatus = %#v, want \"42\"", got)
+	}
+	rendered := strings.ReplaceAll(systemdScript, "{{if SuccessExitStatus}}SuccessExitStatus={{SuccessExitStatus}}\n{{end}}", "SuccessExitStatus=42\n")
+	if !strings.Contains(rendered, "SuccessExitStatus=42") || !strings.Contains(rendered, "RestartForceExitStatus=42") {
+		t.Fatalf("rendered systemd unit must contain both SuccessExitStatus=42 and RestartForceExitStatus=42")
+	}
 }
 
 func TestWindowsServiceRecoveryOptions(t *testing.T) {
